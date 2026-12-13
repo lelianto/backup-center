@@ -1,0 +1,8 @@
+/backup-center
+/backups/
+*.dump
+*.sql
+*.age
+.env
+.env.*
+rclone.conf
