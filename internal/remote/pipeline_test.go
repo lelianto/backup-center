@@ -17,6 +17,9 @@ func(s fixture)Export(_ context.Context,w io.Writer)error{
 func TestPipeline(t *testing.T){
  for _,bin:=range []string{"age","age-keygen","rclone"}{if _,e:=exec.LookPath(bin);e!=nil{t.Skip("missing "+bin)}}
  dir:=t.TempDir()
+ key:=filepath.Join(dir,"manifest-key")
+ if e:=os.WriteFile(key,[]byte(strings.Repeat("k",32)),0600);e!=nil{t.Fatal(e)}
+ t.Setenv("BACKUP_MANIFEST_KEY_FILE",key)
  identity:=filepath.Join(dir,"identity")
  if e:=exec.Command("age-keygen","-o",identity).Run();e!=nil{t.Fatal(e)}
  pub,e:=exec.Command("age-keygen","-y",identity).Output();if e!=nil{t.Fatal(e)}
