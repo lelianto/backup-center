@@ -10,6 +10,7 @@ import (
  "os/signal"
  "github.com/lelianto/backup-center/internal/backup"
  "github.com/lelianto/backup-center/internal/postgres"
+ "github.com/lelianto/backup-center/internal/remote"
 )
 
 type input struct { path string }
@@ -29,6 +30,7 @@ func (s input) Export(ctx context.Context,w io.Writer) error {
 func run() error {
  if len(os.Args)<2 {return fmt.Errorf("usage: backup-center import|postgres|supabase -output FILE")}
  mode:=os.Args[1]
+ if mode=="remote-postgres" || mode=="remote-supabase" {return runRemote(mode)}
  if mode!="import" && mode!="postgres" && mode!="supabase" {return fmt.Errorf("unknown command")}
  fs:=flag.NewFlagSet(mode,flag.ContinueOnError)
  in:=fs.String("input","","existing local export")
@@ -44,3 +46,15 @@ func run() error {
  return json.NewEncoder(os.Stdout).Encode(result)
 }
 func main(){if err:=run();err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}}
+
+func runRemote(mode string) error {
+ fs:=flag.NewFlagSet(mode,flag.ContinueOnError)
+ name:=fs.String("name","","unique encrypted backup name ending in .age")
+ if err:=fs.Parse(os.Args[2:]);err!=nil{return err}
+ if *name=="" || fs.NArg()!=0{return fmt.Errorf("name required")}
+ ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt)
+ defer stop()
+ result,err:=remote.Run(ctx,postgres.Source{Supabase:mode=="remote-supabase"},os.Getenv("BACKUP_AGE_RECIPIENT"),os.Getenv("BACKUP_REMOTE"),*name)
+ if err!=nil{return err}
+ return json.NewEncoder(os.Stdout).Encode(result)
+}
