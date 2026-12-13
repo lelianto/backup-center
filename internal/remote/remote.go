@@ -1,0 +1,63 @@
+// Package remote implements encrypted-only remote backups.
+package remote
+
+import (
+ "context"
+ "errors"
+ "fmt"
+ "io"
+ "os"
+ "os/exec"
+ "path/filepath"
+ "regexp"
+ "strings"
+
+ "github.com/lelianto/backup-center/internal/backup"
+)
+
+type encryptedSource struct {
+ source backup.Source
+ recipient string
+}
+
+func (s encryptedSource) Export(ctx context.Context,w io.Writer) error {
+ cmd:=exec.CommandContext(ctx,"age","--encrypt","--recipient",s.recipient)
+ cmd.Stdout=w
+ cmd.Stderr=io.Discard
+ pipe,err:=cmd.StdinPipe()
+ if err!=nil{return err}
+ if err=cmd.Start();err!=nil{return err}
+ exportErr:=s.source.Export(ctx,pipe)
+ closeErr:=pipe.Close()
+ if exportErr!=nil || closeErr!=nil {_=cmd.Process.Kill()}
+ waitErr:=cmd.Wait()
+ if exportErr!=nil{return exportErr}
+ if closeErr!=nil{return closeErr}
+ if waitErr!=nil{return fmt.Errorf("encryption failed: %w",waitErr)}
+ return ctx.Err()
+}
+
+var remotePattern=regexp.MustCompile("^[A-Za-z0-9_-]+:[A-Za-z0-9_/-]*$")
+var namePattern=regexp.MustCompile("^[A-Za-z0-9_-]+[.]age$")
+var recipientPattern=regexp.MustCompile("^age1[0-9a-z]+$")
+
+// Run accepts a source, never a preexisting upload file. Only successful
+// age output can reach rclone. Remote names must be unique per backup.
+func Run(ctx context.Context,src backup.Source,recipient,destination,name string)(backup.Result,error){
+ if !recipientPattern.MatchString(recipient){return backup.Result{},errors.New("native age public recipient required")}
+ if !remotePattern.MatchString(destination) || !namePattern.MatchString(name){return backup.Result{},errors.New("invalid remote or backup name")}
+ dir,err:=os.MkdirTemp("","backup-center-encrypted-*")
+ if err!=nil{return backup.Result{},err}
+ defer os.RemoveAll(dir)
+ local:=filepath.Join(dir,name)
+ result,err:=backup.Run(ctx,encryptedSource{src,recipient},local)
+ if err!=nil{return backup.Result{},err}
+ target:=strings.TrimRight(destination,"/")
+ if !strings.HasSuffix(target,":"){target+="/"}
+ target+=name
+ cmd:=exec.CommandContext(ctx,"rclone","copyto","--immutable","--",local,target)
+ cmd.Stderr=io.Discard
+ if err=cmd.Run();err!=nil{return backup.Result{},fmt.Errorf("encrypted upload failed: %w",err)}
+ result.Path=target
+ return result,nil
+}
