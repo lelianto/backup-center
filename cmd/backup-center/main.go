@@ -8,6 +8,9 @@ import (
  "io"
  "os"
  "os/signal"
+ "net/http"
+ "time"
+ "github.com/lelianto/backup-center/internal/worker"
  "github.com/lelianto/backup-center/internal/backup"
  "github.com/lelianto/backup-center/internal/postgres"
  "github.com/lelianto/backup-center/internal/remote"
@@ -30,6 +33,7 @@ func (s input) Export(ctx context.Context,w io.Writer) error {
 func run() error {
  if len(os.Args)<2 {return fmt.Errorf("usage: backup-center import|postgres|supabase -output FILE")}
  mode:=os.Args[1]
+ if mode=="serve"{return serve()}
  if mode=="verify" || mode=="restore-archive"{return runRecovery(mode)}
  if mode=="remote-postgres" || mode=="remote-supabase" {return runRemote(mode)}
  if mode!="import" && mode!="postgres" && mode!="supabase" {return fmt.Errorf("unknown command")}
@@ -72,4 +76,14 @@ func runRecovery(mode string)error{
  if mode=="verify"{return remote.Verify(ctx,m)}
  r,err:=remote.RestoreArchive(ctx,m,*identity,*output);if err!=nil{return err}
  return json.NewEncoder(os.Stdout).Encode(r)
+}
+
+func serve()error{
+ w,err:=worker.New(os.Getenv("BACKUP_WORKER_TOKEN"),os.Getenv("BACKUP_STATE_DIR"),func(ctx context.Context,id string)error{
+ _,e:=remote.Run(ctx,postgres.Source{Supabase:os.Getenv("BACKUP_SOURCE")=="supabase"},os.Getenv("BACKUP_AGE_RECIPIENT"),os.Getenv("BACKUP_REMOTE"),id+".age")
+ return e
+ })
+ if err!=nil{return err}
+ srv:=&http.Server{Addr:"127.0.0.1:8080",Handler:w,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:31*time.Minute,IdleTimeout:30*time.Second}
+ return srv.ListenAndServe()
 }
