@@ -1,0 +1,7 @@
+# Scheduler worker (experimental)
+Generate a separate random manifest HMAC key (openssl rand -out manifest.key 32), protect it and set BACKUP_MANIFEST_KEY_FILE. Older unsigned manifests are rejected; migrate only from independently trusted copies. HMAC authenticates metadata, not freshness or deletion resistance.
+Set BACKUP_WORKER_TOKEN to a random secret of at least 32 characters, BACKUP_STATE_DIR to a private persistent directory, BACKUP_SOURCE to supabase or postgres, and existing database/remote variables.
+Run backup-center serve. It binds loopback port 8080. Use an HTTPS reverse proxy with restricted access; never expose plaintext HTTP publicly.
+Configure SendMQ HTTP job POST /backup with Authorization: Bearer TOKEN and Idempotency-Key: stable unique execution ID (same across retries, different for each scheduled occurrence). GET /backup with same headers reads execution record. This is a generic HTTP contract, not a verified SendMQ SDK integration.
+Single process only; one active execution per worker. Persist state on a local volume. Completed success replays without rerunning. Failed or interrupted records return 409 until manually reconciled; do not blindly retry with a new key. Busy returns 503. Synchronous requests require compatible scheduler/proxy timeout; max worker execution 30 minutes. No distributed lock, async queue or history listing yet.
+No production restore or live SendMQ request tested.
