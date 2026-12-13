@@ -1,0 +1,4 @@
+# Dashboard (initial vertical slice)
+Requires Node 22, npm install in web, then npm run dev. Generate a lockfile before reproducible deployment. Uses Tailwind and locally authored shadcn-style Card, not the full shadcn component registry.
+Set DASHBOARD_PASSWORD to a random ASCII secret of at least 32 characters, DASHBOARD_ORIGIN to the exact HTTPS origin, and BACKUP_WORKER_TOKEN to the worker token. Use HTTPS reverse proxy and restrict network access. Dashboard Basic auth is single-admin only. Worker must run on the same host/loopback.
+Run/check backup by execution ID works through server-side proxy. Database inventory, storage usage, scheduling management, history listing, restore and retention management are not wired yet; UI explicitly shows limitations. No secrets or destructive actions exposed.
