@@ -11,6 +11,7 @@ import (
  "net/http"
  "time"
  "github.com/lelianto/backup-center/internal/worker"
+ "github.com/lelianto/backup-center/internal/mongo"
  "github.com/lelianto/backup-center/internal/backup"
  "github.com/lelianto/backup-center/internal/postgres"
  "github.com/lelianto/backup-center/internal/remote"
@@ -35,15 +36,15 @@ func run() error {
  mode:=os.Args[1]
  if mode=="serve"{return serve()}
  if mode=="verify" || mode=="restore-archive"{return runRecovery(mode)}
- if mode=="remote-postgres" || mode=="remote-supabase" {return runRemote(mode)}
- if mode!="import" && mode!="postgres" && mode!="supabase" {return fmt.Errorf("unknown command")}
+ if mode=="remote-postgres" || mode=="remote-supabase" || mode=="remote-mongo" {return runRemote(mode)}
+ if mode!="import" && mode!="postgres" && mode!="supabase" && mode!="mongo" {return fmt.Errorf("unknown command")}
  fs:=flag.NewFlagSet(mode,flag.ContinueOnError)
  in:=fs.String("input","","existing local export")
  out:=fs.String("output","","new local backup file")
  if err:=fs.Parse(os.Args[2:]);err!=nil{return err}
  if *out=="" || fs.NArg()!=0 || (mode=="import" && *in=="") || (mode!="import" && *in!=""){return fmt.Errorf("invalid input/output flags")}
  var src backup.Source=input{*in}
- if mode!="import"{src=postgres.Source{Supabase:mode=="supabase"}}
+ if mode!="import"{src=databaseSource(mode)}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt)
  defer stop()
  result,err:=backup.Run(ctx,src,*out)
@@ -59,7 +60,7 @@ func runRemote(mode string) error {
  if *name=="" || fs.NArg()!=0{return fmt.Errorf("name required")}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt)
  defer stop()
- result,err:=remote.Run(ctx,postgres.Source{Supabase:mode=="remote-supabase"},os.Getenv("BACKUP_AGE_RECIPIENT"),os.Getenv("BACKUP_REMOTE"),*name)
+ result,err:=remote.Run(ctx,databaseSource(mode),os.Getenv("BACKUP_AGE_RECIPIENT"),os.Getenv("BACKUP_REMOTE"),*name)
  if err!=nil{return err}
  return json.NewEncoder(os.Stdout).Encode(result)
 }
@@ -79,11 +80,17 @@ func runRecovery(mode string)error{
 }
 
 func serve()error{
+ source:=os.Getenv("BACKUP_SOURCE");if source!="postgres" && source!="supabase" && source!="mongo"{return fmt.Errorf("invalid BACKUP_SOURCE")}
  w,err:=worker.New(os.Getenv("BACKUP_WORKER_TOKEN"),os.Getenv("BACKUP_STATE_DIR"),func(ctx context.Context,id string)error{
- _,e:=remote.Run(ctx,postgres.Source{Supabase:os.Getenv("BACKUP_SOURCE")=="supabase"},os.Getenv("BACKUP_AGE_RECIPIENT"),os.Getenv("BACKUP_REMOTE"),id+".age")
+ _,e:=remote.Run(ctx,databaseSource(os.Getenv("BACKUP_SOURCE")),os.Getenv("BACKUP_AGE_RECIPIENT"),os.Getenv("BACKUP_REMOTE"),id+".age")
  return e
  })
  if err!=nil{return err}
  srv:=&http.Server{Addr:"127.0.0.1:8080",Handler:w,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:31*time.Minute,IdleTimeout:30*time.Second}
  return srv.ListenAndServe()
+}
+
+func databaseSource(mode string)backup.Source{
+ if mode=="mongo" || mode=="remote-mongo"{return mongo.Source{}}
+ return postgres.Source{Supabase:mode=="supabase" || mode=="remote-supabase"}
 }
