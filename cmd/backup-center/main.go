@@ -9,6 +9,7 @@ import (
  "os"
  "os/signal"
  "github.com/lelianto/backup-center/internal/backup"
+ "github.com/lelianto/backup-center/internal/postgres"
 )
 
 type input struct { path string }
@@ -26,15 +27,19 @@ func (s input) Export(ctx context.Context,w io.Writer) error {
  }
 }
 func run() error {
- if len(os.Args)<2 || os.Args[1]!="import" {return fmt.Errorf("usage: backup-center import -input FILE -output FILE")}
- fs:=flag.NewFlagSet("import",flag.ContinueOnError)
+ if len(os.Args)<2 {return fmt.Errorf("usage: backup-center import|postgres|supabase -output FILE")}
+ mode:=os.Args[1]
+ if mode!="import" && mode!="postgres" && mode!="supabase" {return fmt.Errorf("unknown command")}
+ fs:=flag.NewFlagSet(mode,flag.ContinueOnError)
  in:=fs.String("input","","existing local export")
  out:=fs.String("output","","new local backup file")
  if err:=fs.Parse(os.Args[2:]);err!=nil{return err}
- if *in=="" || *out=="" || fs.NArg()!=0{return fmt.Errorf("input and output required")}
+ if *out=="" || fs.NArg()!=0 || (mode=="import" && *in=="") || (mode!="import" && *in!=""){return fmt.Errorf("invalid input/output flags")}
+ var src backup.Source=input{*in}
+ if mode!="import"{src=postgres.Source{Supabase:mode=="supabase"}}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt)
  defer stop()
- result,err:=backup.Run(ctx,input{*in},*out)
+ result,err:=backup.Run(ctx,src,*out)
  if err!=nil{return err}
  return json.NewEncoder(os.Stdout).Encode(result)
 }
