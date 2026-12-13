@@ -11,6 +11,8 @@ import (
  "path/filepath"
  "regexp"
  "strings"
+ "time"
+ "encoding/json"
 
  "github.com/lelianto/backup-center/internal/backup"
 )
@@ -59,5 +61,14 @@ func Run(ctx context.Context,src backup.Source,recipient,destination,name string
  cmd.Stderr=io.Discard
  if err=cmd.Run();err!=nil{return backup.Result{},fmt.Errorf("encrypted upload failed: %w",err)}
  result.Path=target
+ m:=Manifest{Version:1,Path:target,Bytes:result.Bytes,SHA256:result.SHA256}
+ if err:=Verify(ctx,m);err!=nil{return backup.Result{},err}
+ m.VerifiedAt=time.Now().UTC()
+ data,err:=json.Marshal(m);if err!=nil{return backup.Result{},err}
+ manifest:=filepath.Join(dir,"manifest.json")
+ if err=os.WriteFile(manifest,data,0600);err!=nil{return backup.Result{},err}
+ // Metadata only: no database contents or credentials.
+ cmd=exec.CommandContext(ctx,"rclone","copyto","--immutable","--",manifest,target+".json")
+ if err=cmd.Run();err!=nil{return backup.Result{},fmt.Errorf("manifest upload failed: %w",err)}
  return result,nil
 }
