@@ -1,0 +1,10 @@
+# PostgreSQL and Supabase (experimental)
+Install pg_dump of a compatible version (at least the server major version).
+Set PGHOST, PGPORT, PGUSER, PGDATABASE, PGPASSFILE and PGSSLROOTCERT.
+Use a private password file (0600 on Unix), a trusted CA certificate and a database role with sufficient read access. TLS verify-full is mandatory.
+For Supabase use the direct endpoint or session pooler on port 5432, not transaction pooler.
+Run:
+  go run ./cmd/backup-center postgres -output local.dump
+  go run ./cmd/backup-center supabase -output local.dump
+Output is a custom-format logical dump of accessible database objects, not a complete Supabase project backup. Global roles, Storage object bytes, project settings and external secrets are not included. Managed schemas may require special permissions and restore procedures. Do not restore blindly into a live project.
+No encryption yet: use synthetic data in a private directory. Validate with pg_restore --list and a disposable restore before trusting any dump. No production connection or live restore has been tested.
