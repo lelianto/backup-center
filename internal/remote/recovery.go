@@ -10,6 +10,7 @@ import (
  "io"
  "os"
  "os/exec"
+ "strings"
  "time"
  "github.com/lelianto/backup-center/internal/backup"
 )
@@ -23,7 +24,7 @@ type Manifest struct {
 }
 
 func Verify(ctx context.Context,m Manifest) error {
- if m.Version!=1 || !remotePattern.MatchString(m.Path) || m.Bytes<=0 || len(m.SHA256)!=64{return errors.New("invalid manifest")}
+ if m.Version!=1 || !strings.HasSuffix(m.Path,".age") || !remotePattern.MatchString(strings.TrimSuffix(m.Path,".age")) || m.Bytes<=0 || len(m.SHA256)!=64{return errors.New("invalid manifest")}
  cmd:=exec.CommandContext(ctx,"rclone","cat","--",m.Path)
  h:=sha256.New()
  count:=&counter{w:h}
