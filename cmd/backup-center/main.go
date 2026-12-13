@@ -30,6 +30,7 @@ func (s input) Export(ctx context.Context,w io.Writer) error {
 func run() error {
  if len(os.Args)<2 {return fmt.Errorf("usage: backup-center import|postgres|supabase -output FILE")}
  mode:=os.Args[1]
+ if mode=="verify" || mode=="restore-archive"{return runRecovery(mode)}
  if mode=="remote-postgres" || mode=="remote-supabase" {return runRemote(mode)}
  if mode!="import" && mode!="postgres" && mode!="supabase" {return fmt.Errorf("unknown command")}
  fs:=flag.NewFlagSet(mode,flag.ContinueOnError)
@@ -57,4 +58,18 @@ func runRemote(mode string) error {
  result,err:=remote.Run(ctx,postgres.Source{Supabase:mode=="remote-supabase"},os.Getenv("BACKUP_AGE_RECIPIENT"),os.Getenv("BACKUP_REMOTE"),*name)
  if err!=nil{return err}
  return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+func runRecovery(mode string)error{
+ fs:=flag.NewFlagSet(mode,flag.ContinueOnError)
+ manifest:=fs.String("manifest","","trusted local manifest")
+ identity:=fs.String("identity","","age identity file")
+ output:=fs.String("output","","new local dump")
+ if err:=fs.Parse(os.Args[2:]);err!=nil{return err}
+ if fs.NArg()!=0{return fmt.Errorf("unexpected arguments")}
+ m,err:=remote.LoadManifest(*manifest);if err!=nil{return err}
+ ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt);defer stop()
+ if mode=="verify"{return remote.Verify(ctx,m)}
+ r,err:=remote.RestoreArchive(ctx,m,*identity,*output);if err!=nil{return err}
+ return json.NewEncoder(os.Stdout).Encode(r)
 }
