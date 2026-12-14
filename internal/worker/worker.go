@@ -3,6 +3,8 @@ package worker
 import(
  "context"
  "crypto/subtle"
+ "crypto/sha256"
+ "encoding/hex"
  "encoding/json"
  "errors"
  "net/http"
@@ -34,6 +36,10 @@ func(w *Worker)ServeHTTP(rw http.ResponseWriter,r *http.Request){
  if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")),[]byte("Bearer "+w.token))!=1{http.Error(rw,"unauthorized",401);return}
  if r.URL.Path!="/backup"{http.NotFound(rw,r);return}
  id:=r.Header.Get("Idempotency-Key")
+ if delivery:=r.Header.Get("X-SendMQ-Delivery-Id");delivery!="" && r.Method==http.MethodPost{
+ if len(delivery)>255 || id!=""{http.Error(rw,"ambiguous delivery identity",400);return}
+ sum:=sha256.Sum256([]byte(delivery));id="smq-"+hex.EncodeToString(sum[:])
+ }
  if !idPattern.MatchString(id){http.Error(rw,"invalid idempotency key",400);return}
  path:=filepath.Join(w.dir,id+".json")
  rw.Header().Set("Content-Type","application/json")
