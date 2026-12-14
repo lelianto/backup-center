@@ -20,8 +20,18 @@ export async function GET(req:NextRequest){
  const names=(await readdir(dir)).filter(n=>/^[a-zA-Z0-9_-]{1,100}\.json$/.test(n));
  const records=[];
  for(const name of names){try{const r=JSON.parse(await readFile(join(dir,name),"utf8"));if(r.ID===name.slice(0,-5)&&["running","failed","succeeded"].includes(r.Status))records.push({ID:r.ID,Status:r.Status,Started:r.Started,Finished:r.Finished});}catch{/* incomplete record */}}
- records.sort((a,b)=>String(b.Started).localeCompare(String(a.Started))||a.ID.localeCompare(b.ID));
- return json({items:records.slice((page-1)*20,page*20),total:records.length,page});
+ const db=store();
+ try{
+ db.exec("BEGIN IMMEDIATE");
+ try{
+ const up=db.prepare("INSERT INTO executions(id,status,started,finished) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,started=excluded.started,finished=excluded.finished WHERE executions.status='running'");
+ for(const r of records){if(typeof r.Started==="string"&&typeof r.Finished==="string")up.run(r.ID,r.Status,r.Started,r.Finished)}
+ db.exec("COMMIT");
+ }catch(e){db.exec("ROLLBACK");throw e}
+ const items=db.prepare("SELECT id AS ID,status AS Status,started AS Started,finished AS Finished FROM executions ORDER BY started DESC,id LIMIT 20 OFFSET ?").all((page-1)*20);
+ const count=db.prepare("SELECT count(*) AS total FROM executions").get() as {total:number};
+ return json({items,total:count.total,page});
+ }finally{db.close()}
  }
  if(view==="storage"){
  const remote=process.env.BACKUP_REMOTE;
