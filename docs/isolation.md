@@ -1,0 +1,3 @@
+# Isolation deployment contract
+Deploy one worker and dashboard pair per database with separate OS identity, state directory, remote folder, token, manifest key and public HTTPS URL. Never share state directories across databases. The current dashboard is single-worker; centralized multi-database CRUD is not implemented.
+SendMQ deliveries use SHA-256 of X-SendMQ-Delivery-Id as the execution key after bearer authentication. Manual requests use Idempotency-Key. Both headers together are rejected. Schedule creation is paused by default and must not be automatically retried. Schedule mutation API requires a matching target URL; use a dedicated SendMQ workspace/key. Resume requires a successful test run ID. No live schedule has been created.
