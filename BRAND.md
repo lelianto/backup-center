@@ -9,6 +9,7 @@ DBRaft is written for developers and small teams. Use plain language and name th
 - Use the [canonical wordmark](assets/brand/dbraft-logo.svg) on light backgrounds and the [dark variant](assets/brand/dbraft-logo-dark.svg) on dark backgrounds. The dark variant changes the wordmark fill to Ivory. The outlined paths and Teal icon are shared.
 - Use the [standalone icon](assets/brand/dbraft-icon.svg) for compact layouts and the [monochrome icon](assets/brand/dbraft-icon-monochrome.svg) for one-color output. The kit also supplies a [PNG icon](assets/brand/dbraft-icon.png), [GitHub avatar](assets/brand/dbraft-github-avatar.png), and [favicon](assets/brand/favicon.ico).
 - Use the [1280 × 640 social preview](assets/brand/dbraft-social-preview.png) for GitHub link cards. It uses the canonical wordmark on Ivory.
+- Use the [README PNG logo](assets/brand/dbraft-readme.png) as the centered README heading. Its white background keeps the canonical wordmark readable in either GitHub theme.
 - Preserve the aspect ratio and the clear space in the SVG viewBox. Leave at least another 12 SVG units of clearance when placing the logo beside text or other marks at its native size. Scale the clear space with the logo.
 - Use the full wordmark when readers need to identify the project. Use the icon at favicon and avatar sizes. Retain the original paths and palette. Avoid stretching, cropping, or adding effects.
 - The dashboard serves copies of the canonical wordmarks and favicon from its own deployment. Update the copies when a corresponding source asset changes.
