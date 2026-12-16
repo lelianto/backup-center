@@ -1,0 +1,23 @@
+name: Docs or installation
+description: Report a missing, unclear, or incorrect step in the documentation
+labels: [documentation]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Documentation page or command
+      description: Provide the page URL, file path, or command you tried.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Where did you get stuck?
+      description: Include your OS, architecture, DBRaft version, or database engine if relevant. Remove credentials and private paths from any output.
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: Suggested clarification
+      description: Describe what you expected to find or what helped you complete the step.

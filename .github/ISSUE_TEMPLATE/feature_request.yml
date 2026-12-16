@@ -1,0 +1,23 @@
+name: Feature request
+description: Propose a change to a DBRaft workflow or integration
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: User workflow
+      description: Describe the task, who needs it, and where the current workflow falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected outcome
+      description: Describe what a maintainer or tester could observe when the change works.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Existing approaches or related work
+      description: Link any related issue or workaround. Use placeholders for connection strings, paths, and credentials.

@@ -2,6 +2,8 @@
 
 Start with an issue for changes to supported databases, storage backends, or the backup format. In a pull request, describe the user-visible change and include the checks you ran. Use disposable databases and synthetic fixtures. Keep real dumps, credentials, OAuth tokens, and encryption keys out of Git and issue attachments.
 
+Find newcomer tasks in [good first issues](https://github.com/lelianto/dbraft/labels/good%20first%20issue) and larger tasks in [help wanted](https://github.com/lelianto/dbraft/labels/help%20wanted). Leave a comment before starting so maintainers can help with scope and avoid duplicate work. Use [Discussions](https://github.com/lelianto/dbraft/discussions) for setup questions and the [roadmap](docs/roadmap.md) to see proposed work. The [Code of Conduct](CODE_OF_CONDUCT.md) applies to all project spaces.
+
 ## Local checks
 
 ```sh
