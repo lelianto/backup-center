@@ -1,10 +1,6 @@
-# DBRaft
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/dbraft-logo-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="assets/brand/dbraft-logo.svg">
-  <img alt="DBRaft" src="assets/brand/dbraft-logo.svg" width="206" height="64">
-</picture>
+<h1>
+  <img src="./assets/brand/dbraft-readme.png" alt="DBRaft" width="412" height="128">
+</h1>
 
 **Back up on your terms.**
 
