@@ -1,3 +1,47 @@
 @import "tailwindcss";
-body { background: #f8fafc; color: #0f172a; font-family: Arial, sans-serif; }
+
+@theme inline {
+  --font-sans: "Geist Variable", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+  --color-raft-action: #0f766e;
+  --color-raft-accent: var(--raft-accent);
+  --color-raft-muted: var(--raft-muted);
+  --color-raft-panel: var(--raft-panel);
+  --color-raft-line: var(--raft-line);
+  --color-raft-code: var(--raft-code);
+}
+
+:root {
+  color-scheme: light dark;
+  --raft-background: #f8f7f2;
+  --raft-text: #102a43;
+  --raft-accent: #0f766e;
+  --raft-muted: #516173;
+  --raft-panel: #fff;
+  --raft-line: #c5ccd2;
+  --raft-code: #eeefeb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --raft-background: #0c1d2d;
+    --raft-text: #f8f7f2;
+    --raft-accent: #68d2c3;
+    --raft-muted: #bccadb;
+    --raft-panel: #102a43;
+    --raft-line: #557089;
+    --raft-code: #0c1d2d;
+  }
+}
+
+body {
+  background: var(--raft-background);
+  color: var(--raft-text);
+}
+
 button:disabled { opacity: .5; }
+
+:focus-visible {
+  outline: 2px solid var(--raft-accent);
+  outline-offset: 2px;
+}

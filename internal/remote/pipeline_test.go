@@ -35,7 +35,7 @@ func TestPipeline(t *testing.T) {
 	if e := os.WriteFile(key, []byte(strings.Repeat("k", 32)), 0600); e != nil {
 		t.Fatal(e)
 	}
-	t.Setenv("BACKUP_MANIFEST_KEY_FILE", key)
+	t.Setenv("DBRAFT_MANIFEST_KEY_FILE", key)
 	identity := filepath.Join(dir, "identity")
 	if e := exec.Command("age-keygen", "-o", identity).Run(); e != nil {
 		t.Fatal(e)

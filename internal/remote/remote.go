@@ -14,7 +14,7 @@ import (
  "time"
  "encoding/json"
 
- "github.com/lelianto/backup-center/internal/backup"
+ "github.com/lelianto/dbraft/internal/backup"
 )
 
 type encryptedSource struct {
@@ -56,7 +56,7 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
  if !recipientPattern.MatchString(recipient){return backup.Result{},errors.New("native age public recipient required")}
  if !remotePattern.MatchString(destination) || !namePattern.MatchString(name){return backup.Result{},errors.New("invalid remote or backup name")}
  key,err:=manifestKey();if err!=nil{return backup.Result{},err}
- dir,err:=os.MkdirTemp("","backup-center-encrypted-*")
+ dir,err:=os.MkdirTemp("","dbraft-encrypted-*")
  if err!=nil{return backup.Result{},err}
  defer os.RemoveAll(dir)
  local:=filepath.Join(dir,name)

@@ -1,0 +1,239 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/config"
+	"github.com/lelianto/dbraft/internal/mongo"
+	"github.com/lelianto/dbraft/internal/postgres"
+	"github.com/lelianto/dbraft/internal/remote"
+	"github.com/lelianto/dbraft/internal/worker"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"time"
+)
+
+type input struct{ path string }
+
+func (s input) Export(ctx context.Context, w io.Writer) error {
+	f, err := os.Open(s.path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	buf := make([]byte, 64*1024)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := f.Read(buf)
+		if n > 0 {
+			if _, e := w.Write(buf[:n]); e != nil {
+				return e
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+func run() error {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		return fmt.Errorf("command required")
+	}
+	mode := os.Args[1]
+	if mode == "-h" || mode == "--help" || mode == "help" {
+		fmt.Print(usage)
+		return nil
+	}
+	if mode == "version" || mode == "--version" {
+		return printVersion()
+	}
+	if mode == "backup" {
+		return runBackup(os.Args[2:])
+	}
+	if mode == "serve" {
+		return serve()
+	}
+	if mode == "verify" || mode == "restore-archive" {
+		return runRecovery(mode)
+	}
+	if mode == "remote-postgres" || mode == "remote-supabase" || mode == "remote-mongo" {
+		return runRemote(mode)
+	}
+	if mode != "import" && mode != "postgres" && mode != "supabase" && mode != "mongo" {
+		return fmt.Errorf("unknown command %q; run dbraft --help", mode)
+	}
+	fs := flag.NewFlagSet(mode, flag.ContinueOnError)
+	in := fs.String("input", "", "existing local export")
+	out := fs.String("output", "", "new local backup file")
+	if err := fs.Parse(os.Args[2:]); err != nil {
+		return err
+	}
+	if *out == "" || fs.NArg() != 0 || (mode == "import" && *in == "") || (mode != "import" && *in != "") {
+		return fmt.Errorf("invalid input/output flags; run dbraft %s -h", mode)
+	}
+	var src backup.Source = input{*in}
+	if mode != "import" {
+		src = databaseSource(mode)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	progress("Writing local %s backup to %q.\n", mode, *out)
+	result, err := backup.Run(ctx, src, *out)
+	if err != nil {
+		return err
+	}
+	return printBackup(result)
+}
+func Main() {
+	if err := run(); err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+// Version can be set by release builds using -ldflags -X.
+var version string
+
+func printVersion() error {
+	selected := version
+	if selected == "" {
+		selected = "devel"
+		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+			selected = info.Main.Version
+		}
+	}
+	_, err := fmt.Fprintf(os.Stdout, "DBRaft %s\n", selected)
+	return err
+}
+
+func progress(format string, args ...any) {
+	info, err := os.Stderr.Stat()
+	if err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		fmt.Fprintf(os.Stderr, format, args...)
+	}
+}
+
+func printBackup(result backup.Result) error {
+	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		return err
+	}
+	progress("Backup completed. Output: %q\n", result.Path)
+	return nil
+}
+
+func runRemote(mode string) error {
+	fs := flag.NewFlagSet(mode, flag.ContinueOnError)
+	name := fs.String("name", "", "unique encrypted backup name ending in .age")
+	if err := fs.Parse(os.Args[2:]); err != nil {
+		return err
+	}
+	if *name == "" || fs.NArg() != 0 {
+		return fmt.Errorf("use -name with a unique .age filename; run dbraft %s -h", mode)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	progress("Exporting and encrypting %s.\n", mode)
+	result, err := remote.Run(ctx, databaseSource(mode), config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), *name)
+	if err != nil {
+		return err
+	}
+	return printBackup(result)
+}
+
+func runRecovery(mode string) error {
+	fs := flag.NewFlagSet(mode, flag.ContinueOnError)
+	manifest := fs.String("manifest", "", "trusted local manifest")
+	identity := fs.String("identity", "", "age identity file")
+	output := fs.String("output", "", "new local dump")
+	if err := fs.Parse(os.Args[2:]); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *manifest == "" {
+		return fmt.Errorf("use -manifest with a signed manifest; run dbraft %s -h", mode)
+	}
+	m, err := remote.LoadManifest(*manifest)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if mode == "verify" {
+		return remote.Verify(ctx, m)
+	}
+	r, err := remote.RestoreArchive(ctx, m, *identity, *output)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(r)
+}
+
+func serve() error {
+	source := config.Env("SOURCE")
+	if source != "postgres" && source != "supabase" && source != "mongo" {
+		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, or mongo")
+	}
+	stateDir := config.Env("STATE_DIR")
+	lock, err := worker.LockStateDirectory(stateDir)
+	if err != nil {
+		return fmt.Errorf("cannot acquire worker state lock: %w", err)
+	}
+	defer lock.Close()
+	catalog := remote.Catalog{Destination: config.Env("REMOTE")}
+	w, err := worker.New(config.Env("WORKER_TOKEN"), stateDir, func(ctx context.Context, id string, beforeUpload func() error) error {
+		_, e := remote.RunWithUploadCheck(ctx, databaseSource(config.Env("SOURCE")), config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), id+".age", beforeUpload)
+		return e
+	})
+	if err != nil {
+		return err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/backup", w)
+	if token := config.Env("MANAGEMENT_TOKEN"); token != "" {
+		if len(token) < 32 || token == config.Env("WORKER_TOKEN") {
+			return fmt.Errorf("DBRAFT_MANAGEMENT_TOKEN must contain at least 32 characters and differ from DBRAFT_WORKER_TOKEN")
+		}
+		mux.Handle("/manage/", w.Management(token, catalog))
+	}
+	addr := config.Env("LISTEN_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 31 * time.Minute, IdleTimeout: 30 * time.Second}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	done, err := w.StartRecovery(ctx, catalog.Reconcile)
+	if err != nil {
+		stop()
+		return err
+	}
+	defer func() {
+		stop()
+		<-done
+	}()
+	return srv.Serve(listener)
+}
+
+func databaseSource(mode string) backup.Source {
+	if mode == "mongo" || mode == "remote-mongo" {
+		return mongo.Source{}
+	}
+	return postgres.Source{Supabase: mode == "supabase" || mode == "remote-supabase"}
+}

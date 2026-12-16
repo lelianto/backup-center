@@ -55,7 +55,7 @@ export function Recovery({database}: {database: string}) {
 
   return <Card className="space-y-3">
     <h2 className="text-lg font-semibold">Recovery</h2>
-    <p className="text-sm text-slate-600">Verify a backup and download its signed manifest for offline recovery with <code>restore-archive</code>.</p>
+    <p className="text-sm text-raft-muted">Verify a backup and download its signed manifest for offline recovery with <code>restore-archive</code>.</p>
     <div className="flex flex-wrap items-end gap-3">
       <button className={secondaryButton} onClick={load} disabled={!!busy}>{items ? "Refresh backups" : "List backups"}</button>
       {items && (items.length ? <>
