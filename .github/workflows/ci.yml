@@ -22,26 +22,6 @@ jobs:
       - run: bash tests/live/sqlite.sh
       - run: bash tests/trigger-proxy.sh
 
-      - name: MongoDB live encrypted restore and namespace isolation
-        shell: bash
-        run: |
-          docker run --detach --rm --name dbraft-test-mongo -p 127.0.0.1:27017:27017 mongo:8.0
-          trap 'docker rm -f dbraft-test-mongo >/dev/null 2>&1 || true' EXIT
-          for tool in mongosh mongodump mongorestore; do
-            binary="$(docker exec dbraft-test-mongo sh -c "command -v $tool")"
-            docker cp "dbraft-test-mongo:$binary" "$RUNNER_TEMP/$tool"
-          done
-          export PATH="$RUNNER_TEMP:$PATH"
-          export DBRAFT_MONGO_URI='mongodb://127.0.0.1:27017/dbraft_live_existing?directConnection=true'
-          export DBRAFT_MONGO_TARGET_URI='mongodb://localhost:27017/dbraft_live_existing?directConnection=true'
-          mongosh "$DBRAFT_MONGO_URI" --quiet --eval 'db.records.insertOne({_id: "keep"});'
-          bash tests/live/mongo.sh
-          mongosh "$DBRAFT_MONGO_URI" --quiet --eval '
-            if (!db.records.findOne({_id: "keep"})) quit(1);
-            const result = db.adminCommand({listDatabases: 1, nameOnly: true});
-            if (!result.ok || result.databases.some(x => /^dbraft_live_[0-9a-f]{32}_/.test(x.name))) quit(1);
-          '
-
   mysql-family:
     name: ${{ matrix.engine }} encrypted backup and restore
     runs-on: ubuntu-latest

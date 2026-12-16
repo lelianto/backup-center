@@ -4,11 +4,13 @@ Dokumen ini menyimpan bukti uji live per provider. Rilis tidak diterbitkan jika 
 
 ## Uji live otomatis
 
-Belum ada hasil uji live otomatis. Lengkapi baris berikut setiap kali `tests/live/` atau workflow live dijalankan.
+Uji berikut berjalan di GitHub Actions Linux dengan fixture sintetis dan backend rclone lokal. Kolom durasi memakai resolusi satu detik dan mencatat backup CLI serta pengambilan arsip berdasarkan ID. Restore native ke target terpisah diverifikasi setelah pengambilan arsip.
 
 | Tanggal | Commit/tag | Provider | Jalur | Hasil | Backup | Restore | Bukti |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| - | - | - | - | - | - | - | - |
+| 2026-12-16 | `5018d22` | SQLite | CLI | Lulus, integritas snapshot dan penulisan paralel terverifikasi | <1 dtk | <1 dtk | [Go CI](https://github.com/lelianto/dbraft/actions/runs/49810738825) |
+| 2026-12-16 | `2f11040` | MySQL 8.4.13 | CLI dan worker via TLS | Lulus, hasil restore kedua arsip cocok dengan fixture sumber | 1 dtk | <1 dtk | [Job MySQL](https://github.com/lelianto/dbraft/actions/runs/49811462015/job/153469334651) |
+| 2026-12-16 | `2f11040` | MariaDB 11.4.14 | CLI dan worker via TLS | Lulus, hasil restore kedua arsip cocok dengan fixture sumber | <1 dtk | <1 dtk | [Job MariaDB](https://github.com/lelianto/dbraft/actions/runs/49811462015/job/153469334452) |
 
 ## Bukti manual 16 Desember 2026
 
@@ -32,4 +34,3 @@ Data sintetis. Remote Google Drive memakai OAuth client dengan scope `drive.file
 - Backup ke AWS S3 nyata dan validasi Object Lock.
 - Backup ke R2, B2, MinIO, GCS, atau Azure Blob.
 - Worker hasil deployment AWS dan EventBridge Scheduler.
-- Uji live SQLite, MySQL, dan MariaDB (skrip dan fixture sudah tersedia; hasil belum tercatat).

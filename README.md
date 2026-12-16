@@ -38,7 +38,7 @@ The command prints the path, size, and SHA-256 of the new file as JSON. Pick a n
 | [SQLite](docs/sqlite.md) | `dbraft sqlite -output backups/sqlite.db` | `sqlite3` restore into a new database file |
 | [MySQL and MariaDB](docs/mysql.md) | `dbraft mysql -output backups/mysql.sql` | `mysql` or `mariadb` client for the SQL dump |
 
-Recover each archive with a compatible database engine. Moving data between database engines requires a separate migration. Other engines currently require their own backup and restore tooling. SQLite and MySQL/MariaDB live tests are not yet recorded in the validation log.
+Recover each archive with a compatible database engine. Moving data between database engines requires a separate migration. Other engines currently require their own backup and restore tooling. [Live restore results for SQLite, MySQL, and MariaDB](docs/validation.md#uji-live-otomatis)
 
 ## Run the dashboard locally
 

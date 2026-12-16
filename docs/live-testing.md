@@ -139,7 +139,7 @@ Workflow tidak berjalan untuk pull request. Setiap job hanya aktif jika reposito
 | PostgreSQL terkelola | `DBRAFT_LIVE_POSTGRES` | `POSTGRES_PGHOST`, `POSTGRES_PGPORT`, `POSTGRES_PGUSER`, `POSTGRES_PGDATABASE`, `POSTGRES_PGPASSFILE`, `POSTGRES_PGSSLROOTCERT`, `POSTGRES_TARGET_PGDATABASE`, opsional `POSTGRES_PROVIDER_LABEL` |
 | MongoDB Atlas | `DBRAFT_LIVE_MONGO` | `MONGO_ATLAS_URI`, `MONGO_ATLAS_TARGET_URI` |
 
-Uji live SQLite berjalan di CI tanpa secret. Uji live MySQL dan MariaDB dijalankan manual dengan file opsi privat karena berisi kredensial dan path CA.
+Go CI menjalankan uji live SQLite, MySQL, dan MariaDB pada push dan pull request. Job MySQL dan MariaDB memakai server kontainer terpisah dengan TLS, CA dan kredensial sementara, serta backend rclone lokal. Setiap job membuat backup terenkripsi lewat CLI dan worker, lalu membandingkan hasil restore keduanya dengan fixture sumber. Uji manual tetap tersedia dengan file opsi privat untuk server uji lain.
 
 `*_PGPASSFILE` dan `*_PGSSLROOTCERT` berisi isi file, bukan path. Workflow menulisnya ke file sementara dengan izin `0600`. Passfile harus mencakup database target, misalnya dengan `*` pada kolom database. Untuk target di host atau user berbeda, jalankan skrip secara manual dengan variabel `TARGET_*`.
 
