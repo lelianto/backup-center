@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -45,8 +46,28 @@ func TestPipeline(t *testing.T) {
 		t.Fatal(e)
 	}
 	t.Setenv("RCLONE_CONFIG_FIXTURE_TYPE", "local")
+	t.Setenv("RCLONE_CONFIG", filepath.Join(dir, "rclone.conf"))
 	dest := "fixture:" + dir
 	ctx := context.Background()
+	if err := CheckConfig(ctx, strings.TrimSpace(string(pub)), dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckConfig(ctx, strings.TrimSpace(string(pub)), "FIXTURE:"+dir); err != nil {
+		t.Fatalf("uppercase name for environment-defined remote was rejected: %v", err)
+	}
+	if err := CheckConfig(ctx, "age1invalid", dest); err == nil || !strings.Contains(err.Error(), "age could not encrypt") {
+		t.Fatalf("invalid age recipient was not rejected by age: %v", err)
+	}
+	t.Run("short manifest key", func(t *testing.T) {
+		shortKey := filepath.Join(t.TempDir(), "manifest-key")
+		if err := os.WriteFile(shortKey, []byte("short"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("DBRAFT_MANIFEST_KEY_FILE", shortKey)
+		if err := CheckConfig(ctx, strings.TrimSpace(string(pub)), dest); err == nil || !strings.Contains(err.Error(), "manifest key too short") {
+			t.Fatalf("short manifest key was not rejected: %v", err)
+		}
+	})
 	r, e := Run(ctx, fixture{}, strings.TrimSpace(string(pub)), dest, "good.age")
 	if e != nil {
 		t.Fatal(e)
@@ -103,6 +124,23 @@ func TestPipeline(t *testing.T) {
 	if e != nil || string(plain) != "synthetic secret" {
 		t.Fatal("round trip failed")
 	}
+	byID := filepath.Join(dir, "restored-by-id")
+	if _, err := catalog.Restore(ctx, "good", identity, byID); err != nil {
+		t.Fatal(err)
+	}
+	fromRemote, err := os.ReadFile(byID)
+	if err != nil || string(fromRemote) != string(plain) {
+		t.Fatalf("restore by ID returned different data: %v", err)
+	}
+	if _, err := catalog.Restore(ctx, "good", identity, byID); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("restore by ID allowed overwrite: %v", err)
+	}
+	failedRestore := filepath.Join(dir, "failed-restore")
+	for _, id := range []string{"../good", "copied", "missing"} {
+		if _, err := catalog.Restore(ctx, id, identity, failedRestore); !errors.Is(err, ErrUnverified) {
+			t.Fatalf("restore accepted an invalid or unmatched ID %q: %v", id, err)
+		}
+	}
 	if _, e = Run(ctx, fixture{true}, strings.TrimSpace(string(pub)), dest, "bad.age"); e == nil {
 		t.Fatal("expected failure")
 	}
@@ -133,5 +171,29 @@ func TestPipeline(t *testing.T) {
 	}
 	if _, err := catalog.Verify(ctx, "good"); !errors.Is(err, ErrUnverified) {
 		t.Fatalf("catalog accepted corrupt backup: %v", err)
+	}
+	if _, err := catalog.Restore(ctx, "good", identity, failedRestore); err == nil {
+		t.Fatal("restore accepted corrupted ciphertext")
+	}
+	if e = os.WriteFile(filepath.Join(dir, "good.age"), raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	// A valid age archive still needs to match the digest in the authenticated manifest.
+	m.SHA256 = strings.Repeat("0", 64)
+	if err := SignManifest(&m, []byte(strings.Repeat("k", 32))); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err = json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "good.age.json"), manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.Restore(ctx, "good", identity, failedRestore); err == nil || !strings.Contains(err.Error(), "download integrity mismatch") {
+		t.Fatalf("restore accepted a ciphertext digest mismatch: %v", err)
+	}
+	if _, err := os.Stat(failedRestore); !os.IsNotExist(err) {
+		t.Fatalf("failed restore published a dump: %v", err)
 	}
 }

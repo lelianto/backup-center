@@ -39,11 +39,12 @@ export DBRAFT_MANIFEST_KEY_FILE="$HOME/.config/dbraft/manifest.key"
 (set -C; openssl rand 32 > "$DBRAFT_MANIFEST_KEY_FILE")
 ```
 
-If the manifest key already exists, keep using it. The command above refuses to overwrite it. Configure [PostgreSQL or Supabase](postgresql.md) with a private password file and a trusted TLS CA. For [MongoDB](mongodb.md), use a private Database Tools config file.
+If the manifest key already exists, keep using it. The command above refuses to overwrite it. Set mode `0400` or `0600` on the key file and keep it in a directory controlled by the backup service account. Configure [PostgreSQL or Supabase](postgresql.md) with a private password file and a trusted TLS CA. For [MongoDB](mongodb.md), use a private Database Tools config file.
 
 ## 4. Back up and test recovery
 
 ```sh
+./dbraft check-config -source postgres
 ./dbraft backup -source postgres
 ```
 

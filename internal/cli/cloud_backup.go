@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ Usage: dbraft <command> [flags]
                     Export a database to a local file
   import            Copy an existing export to a new local file
   backup            Export, encrypt, upload, and verify a database backup
+  check-config      Check the tools and settings for encrypted backups
   verify            Verify a remote archive using its signed manifest
   restore-archive   Recover a local database dump from an encrypted backup
   serve             Run the backup worker
@@ -48,19 +50,8 @@ func runBackup(args []string) error {
 		return errors.New("backup accepts flags only and requires a positive -timeout")
 	}
 
-	var dumpTool string
-	switch *source {
-	case "postgres", "supabase":
-		dumpTool = "pg_dump"
-	case "mongo":
-		dumpTool = "mongodump"
-	default:
-		return errors.New("-source must be postgres, supabase, or mongo")
-	}
-	for _, tool := range []string{dumpTool, "age", "rclone"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			return fmt.Errorf("backup requires %s on PATH: %w", tool, err)
-		}
+	if err := checkBackupTools(*source); err != nil {
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -84,9 +75,52 @@ func runBackup(args []string) error {
 	err = json.NewEncoder(os.Stdout).Encode(struct {
 		backup.Result
 		Manifest string
-	}{Result: result, Manifest: result.Path + ".json"})
+		ID       string
+	}{Result: result, Manifest: result.Path + ".json", ID: strings.TrimSuffix(name, ".age")})
 	if err == nil {
 		progress("Backup verified. Output: %q\n", result.Path)
 	}
 	return err
+}
+
+func runCheckConfig(args []string) error {
+	flags := flag.NewFlagSet("check-config", flag.ContinueOnError)
+	source := flags.String("source", "", "database engine: postgres, supabase, or mongo")
+	timeout := flags.Duration("timeout", 10*time.Second, "deadline for configuration checks")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || *timeout <= 0 {
+		return errors.New("check-config accepts flags only and requires a positive -timeout")
+	}
+	if err := checkBackupTools(*source); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	if err := remote.CheckConfig(ctx, config.Env("AGE_RECIPIENT"), config.Env("REMOTE")); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(os.Stdout, "Encrypted backup configuration checks passed.")
+	return err
+}
+
+func checkBackupTools(source string) error {
+	var dumpTool string
+	switch source {
+	case "postgres", "supabase":
+		dumpTool = "pg_dump"
+	case "mongo":
+		dumpTool = "mongodump"
+	default:
+		return errors.New("-source must be postgres, supabase, or mongo")
+	}
+	for _, tool := range []string{dumpTool, "age", "rclone"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return fmt.Errorf("backup requires %s on PATH: %w", tool, err)
+		}
+	}
+	return nil
 }

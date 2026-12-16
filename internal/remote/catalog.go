@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/lelianto/dbraft/internal/backup"
 )
 
 var backupID = regexp.MustCompile("^[A-Za-z0-9_-]{1,100}$")
@@ -91,6 +93,29 @@ func (c Catalog) list(ctx context.Context, id string) ([]string, error) {
 
 // Verify derives the remote object from server configuration before accepting its signed manifest.
 func (c Catalog) Verify(ctx context.Context, id string) (Manifest, error) {
+	m, err := c.authenticatedManifest(ctx, id)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if verifyBytes(ctx, m) != nil {
+		return Manifest{}, ErrUnverified
+	}
+	return m, nil
+}
+
+// Restore authenticates the remote manifest and checks the ciphertext while decrypting.
+func (c Catalog) Restore(ctx context.Context, id, identity, dest string) (backup.Result, error) {
+	if identity == "" || dest == "" {
+		return backup.Result{}, errors.New("identity and output required")
+	}
+	m, err := c.authenticatedManifest(ctx, id)
+	if err != nil {
+		return backup.Result{}, err
+	}
+	return backup.Run(ctx, decryptSource{m, identity}, dest)
+}
+
+func (c Catalog) authenticatedManifest(ctx context.Context, id string) (Manifest, error) {
 	if !backupID.MatchString(id) || !remotePattern.MatchString(c.Destination) {
 		return Manifest{}, ErrUnverified
 	}
@@ -119,8 +144,8 @@ func (c Catalog) Verify(ctx context.Context, id string) (Manifest, error) {
 		return Manifest{}, ErrUnverified
 	}
 	var m Manifest
-	if json.Unmarshal(raw, &m) != nil || m.Path != target || m.VerifiedAt.IsZero() ||
-		m.VerifiedAt.After(time.Now()) || AuthenticateManifest(m, key) != nil || verifyBytes(ctx, m) != nil {
+	if json.Unmarshal(raw, &m) != nil || m.Path != target || !validArchiveManifest(m) || m.VerifiedAt.IsZero() ||
+		m.VerifiedAt.After(time.Now()) || AuthenticateManifest(m, key) != nil {
 		return Manifest{}, ErrUnverified
 	}
 	return m, nil
