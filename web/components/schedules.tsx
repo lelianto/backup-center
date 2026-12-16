@@ -123,7 +123,7 @@ export function Schedules({database}: {database: string}) {
           </option>)}
         </select>
       </div> : <p>No matching schedules.</p>}
-      {active && active.status !== "canceled" && <div className="space-y-4 border-t border-slate-200 pt-4">
+      {active && active.status !== "canceled" && <div className="space-y-4 border-t border-raft-line pt-4">
         <ScheduleForm key={JSON.stringify([active.id, active.expression, active.timezone])} initial={active}
           label="Save changes" busy={busy} onSave={timing => void mutate("update", timing)}/>
         {active.status === "paused" && <div className="space-y-3">

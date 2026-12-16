@@ -1,0 +1,27 @@
+name: Bug report
+description: Report a reproducible problem with DBRaft
+body:
+  - type: input
+    id: version
+    attributes:
+      label: DBRaft version or commit
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the operating system, database engine, client version, and backup destination type.
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Use synthetic data and replace credentials, tokens, connection strings, and private paths with placeholders.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed result
+    validations:
+      required: true

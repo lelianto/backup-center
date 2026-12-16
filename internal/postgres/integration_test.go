@@ -6,7 +6,7 @@ import (
  "path/filepath"
  "testing"
  "time"
- "github.com/lelianto/backup-center/internal/backup"
+ "github.com/lelianto/dbraft/internal/backup"
 )
 func TestLivePostgres(t *testing.T){
  if os.Getenv("BACKUP_CENTER_INTEGRATION")!="1"{t.Skip("requires disposable TLS PostgreSQL fixture")}

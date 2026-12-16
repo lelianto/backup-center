@@ -1,3 +1,4 @@
+import {dbraftEnv} from "./env";
 import {NextRequest, NextResponse} from "next/server";
 import {Database, RequestError} from "./databases";
 
@@ -10,7 +11,7 @@ export function failure(error: unknown, message: string, status = 503) {
 }
 
 export function checkOrigin(req: NextRequest, action: "manage" | "run") {
-  const origin = process.env.DASHBOARD_ORIGIN;
+  const origin = dbraftEnv("DASHBOARD_ORIGIN", "DASHBOARD_ORIGIN");
   if (!origin || req.headers.get("origin") !== origin || req.headers.get("x-backup-action") !== action) {
     throw new RequestError(403, "Invalid origin");
   }

@@ -34,7 +34,7 @@ function send(res, status, value) {
 }
 
 test("authenticated management API scopes policies, histories, recovery and schedules", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "backup-center-api-"));
+  const dir = await mkdtemp(join(tmpdir(), "dbraft-api-"));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const mockErrors = [];
   const workers = [];
@@ -132,10 +132,13 @@ test("authenticated management API scopes policies, histories, recovery and sche
   await new Promise(done => socket.server.close(done));
   const origin = socket.origin;
   const env = {
-    ...process.env, NEXT_TELEMETRY_DISABLED: "1", BACKUP_DATABASES_FILE: registry,
-    BACKUP_MANAGEMENT_STATE_DIR: join(dir, "state"), DASHBOARD_PASSWORD: password, DASHBOARD_ORIGIN: origin,
+    ...process.env, NEXT_TELEMETRY_DISABLED: "1", DBRAFT_DATABASES_FILE: registry,
+    BACKUP_DATABASES_FILE: join(dir, "unused-legacy-registry.json"),
+    DBRAFT_MANAGEMENT_STATE_DIR: join(dir, "state"), DASHBOARD_PASSWORD: password, DASHBOARD_ORIGIN: origin,
     TEST_SENDMQ_ORIGIN: sendmq.origin, SENDMQ_ALPHA: "key-alpha", SENDMQ_BETA: "key-beta",
   };
+  delete env.DBRAFT_DASHBOARD_PASSWORD;
+  delete env.DBRAFT_DASHBOARD_ORIGIN;
   for (const id of databaseNames) {
     env["DELIVERY_" + id.toUpperCase()] = token("delivery", id);
     env["MANAGEMENT_" + id.toUpperCase()] = token("management", id);
@@ -180,7 +183,10 @@ test("authenticated management API scopes policies, histories, recovery and sche
   }
   const dashboard = await call("/");
   assert.equal(dashboard.status, 200);
-  await dashboard.arrayBuffer();
+  assert.match(await dashboard.text(), /DBRaft Dashboard/);
+  const icon = await call("/favicon.ico", undefined, {noAuth: true});
+  assert.equal(icon.status, 200);
+  assert.deepEqual(Buffer.from(await icon.arrayBuffer()).subarray(0, 4), Buffer.from([0, 0, 1, 0]));
   const listed = await expect(inventory, 200);
   assert.deepEqual(listed.connections.map(item => item.id), databaseNames);
   assert.deepEqual(Object.keys(listed.connections[0]).sort(), ["configuration", "id", "name", "type"]);
