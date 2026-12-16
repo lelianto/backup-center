@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Setup and backup questions
+    url: https://github.com/lelianto/dbraft/discussions
+    about: Ask for help connecting a database, choosing storage, or verifying a restore.
+  - name: Report a security vulnerability privately
+    url: https://github.com/lelianto/dbraft/security/advisories/new
+    about: Report a security problem using synthetic data and redacted configuration.

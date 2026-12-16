@@ -6,6 +6,8 @@
 
 DBRaft is an open-source database backup CLI and dashboard for your own infrastructure. Connect a database, download a local export, or send an encrypted backup to remote storage and recover it by backup ID.
 
+[Discussions](https://github.com/lelianto/dbraft/discussions) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/roadmap.md)
+
 ## Install and run a first export
 
 Install with `go install github.com/lelianto/dbraft/cmd/dbraft@latest`, or use the [copy-and-paste installation guide](docs/installation.md) to download and verify the prebuilt CLI for Linux or macOS. The quickstart below builds from the checkout and imports a synthetic file without a database server.
