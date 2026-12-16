@@ -8,7 +8,7 @@ DBRaft is an open-source database backup CLI and dashboard for your own infrastr
 
 ## Install and run a first export
 
-Download [DBRaft v0.3.0](https://github.com/lelianto/dbraft/releases/tag/v0.3.0) for Linux or macOS and verify it using `SHA256SUMS.txt`, or build from this repository with Go 1.23 or later. The import command below uses a synthetic file and works without a database server.
+Install with `go install github.com/lelianto/dbraft/cmd/dbraft@latest`, or use the [copy-and-paste installation guide](docs/installation.md) to download and verify the prebuilt CLI for Linux or macOS. The quickstart below builds from the checkout and imports a synthetic file without a database server.
 
 ```sh
 go build -o dbraft ./cmd/dbraft
