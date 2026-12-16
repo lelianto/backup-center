@@ -1,4 +1,5 @@
 /backup-center
+/dbraft
 /backups/
 *.dump
 *.sql

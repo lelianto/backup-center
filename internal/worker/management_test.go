@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lelianto/backup-center/internal/remote"
+	"github.com/lelianto/dbraft/internal/remote"
 )
 
 type testCatalog struct {

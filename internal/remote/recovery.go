@@ -12,7 +12,7 @@ import (
  "os/exec"
  "strings"
  "time"
- "github.com/lelianto/backup-center/internal/backup"
+ "github.com/lelianto/dbraft/internal/backup"
 )
 
 type Manifest struct {

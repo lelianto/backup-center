@@ -8,7 +8,7 @@ for tool in initdb pg_ctl pg_dump pg_restore psql openssl age age-keygen rclone 
   command -v "$tool" >/dev/null
 done
 umask 077
-fixture="$(mktemp -d "${TMPDIR:-/tmp}/backup-center-drill-XXXXXXXX")"
+fixture="$(mktemp -d "${TMPDIR:-/tmp}/dbraft-drill-XXXXXXXX")"
 worker_pid=""
 cleanup() {
   if [[ -n "$worker_pid" ]]; then
@@ -37,6 +37,9 @@ PY
 
 read -r postgres_port worker_port < <(reserve_ports)
 unset PGSERVICE PGSERVICEFILE PGPASSWORD PGHOSTADDR PGOPTIONS
+# Keep the worker on the disposable fixture even when invoked from a configured shell.
+unset DBRAFT_REMOTE DBRAFT_AGE_RECIPIENT DBRAFT_MANIFEST_KEY_FILE DBRAFT_SOURCE \
+  DBRAFT_WORKER_TOKEN DBRAFT_MANAGEMENT_TOKEN DBRAFT_STATE_DIR DBRAFT_LISTEN_ADDR
 export PGHOST=127.0.0.1 PGPORT="$postgres_port" PGUSER=backup_fixture PGDATABASE=postgres
 export PGSSLMODE=verify-full PGCONNECT_TIMEOUT=3
 export PGSSLROOTCERT="$fixture/pg/server.crt" PGPASSFILE="$fixture/pgpass"
@@ -65,16 +68,17 @@ touch "$RCLONE_CONFIG"
 openssl rand -out "$BACKUP_MANIFEST_KEY_FILE" 32
 age-keygen -o "$fixture/identity" 2>"$fixture/age.log"
 export BACKUP_AGE_RECIPIENT="$(age-keygen -y "$fixture/identity")"
-(cd "$repo_dir" && go build -o "$fixture/backup-center" ./cmd/backup-center)
+(cd "$repo_dir" && go build -o "$fixture/dbraft" ./cmd/dbraft)
 manual_remote="drill:$fixture/manual"
-manual_result="$(BACKUP_REMOTE="$manual_remote" "$fixture/backup-center" backup -source postgres)"
+manual_result="$(DBRAFT_REMOTE="$manual_remote" DBRAFT_MANIFEST_KEY_FILE="$BACKUP_MANIFEST_KEY_FILE" \
+  "$fixture/dbraft" backup -source postgres)"
 manual_name="$(jq -er --arg remote "$manual_remote/" '
   .Path | select(startswith($remote)) | ltrimstr($remote) |
   select(test("^postgres-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}[.]age$"))
 ' <<<"$manual_result")"
 # Check that the command returns a matching manifest and can restore its pair.
 jq -e '.Manifest == (.Path + ".json") and .Bytes > 0' <<<"$manual_result" >/dev/null
-"$fixture/backup-center" restore-archive -manifest "$fixture/manual/$manual_name.json" \
+"$fixture/dbraft" restore-archive -manifest "$fixture/manual/$manual_name.json" \
   -identity "$fixture/identity" -output "$fixture/manual.dump" >/dev/null
 pg_restore --list "$fixture/manual.dump" | grep -F 'TABLE DATA public drill_rows' >/dev/null
 
@@ -83,7 +87,7 @@ delivery_auth="Authorization: Bearer $BACKUP_WORKER_TOKEN"
 management_auth="Authorization: Bearer $BACKUP_MANAGEMENT_TOKEN"
 
 start_worker() {
-  "$fixture/backup-center" serve >>"$fixture/worker.log" 2>&1 &
+  "$fixture/dbraft" serve >>"$fixture/worker.log" 2>&1 &
   worker_pid=$!
   for _ in {1..100}; do
     if curl -fsS --max-time 2 -H "$management_auth" "$worker_url/manage/history" >/dev/null 2>&1; then
@@ -170,7 +174,7 @@ cmp "$original_manifest" "$fixture/original-manifest.json"
 
 curl -fsS --max-time 15 -X POST -H "$management_auth" "$worker_url/manage/recovery?id=$fresh" \
   | jq -e '.manifest' >"$fixture/verified-manifest.json"
-"$fixture/backup-center" restore-archive -manifest "$fixture/verified-manifest.json" \
+"$fixture/dbraft" restore-archive -manifest "$fixture/verified-manifest.json" \
   -identity "$fixture/identity" -output "$fixture/recovered.dump"
 pg_restore --exit-on-error --no-owner --no-privileges --dbname=restore_target "$fixture/recovered.dump"
 actual="$(psql -X -At -d restore_target -c "SELECT string_agg(id::text || ':' || value, '|' ORDER BY id) FROM drill_rows")"

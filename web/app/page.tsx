@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect, useState} from "react";
+import Image from "next/image";
 import {Card} from "../components/ui/card";
 import {Management} from "../components/management";
 import {Recovery} from "../components/recovery";
@@ -36,7 +37,7 @@ function BackupExecution({database}: {database: string}) {
       <button disabled={busy || !valid || /^smq-[a-f0-9]{64}$/.test(id)} onClick={() => action("POST")} className={primaryButton}>Run backup</button>
       <button disabled={busy || !valid} onClick={() => action("GET")} className={secondaryButton}>Check execution</button>
     </div>
-    <pre aria-live="polite" className="whitespace-pre-wrap break-all rounded-md bg-slate-100 p-3 text-sm">
+    <pre aria-live="polite" className="whitespace-pre-wrap break-all rounded-md bg-raft-code p-3 text-sm">
       {busy ? "Request in progress…" : result || "Use the same execution ID when checking a backup."}
     </pre>
   </Card>;
@@ -60,7 +61,12 @@ export default function Page() {
 
   return <main className="mx-auto max-w-6xl space-y-6 p-6 md:p-10">
     <header className="space-y-4">
-      <h1 className="text-3xl font-bold">Backup Center</h1>
+      <h1>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcSet="/brand/dbraft-logo-dark.svg" />
+          <Image alt="DBRaft" src="/brand/dbraft-logo.svg" width={206} height={64} unoptimized />
+        </picture>
+      </h1>
       {connections.length > 0 && <div className="grid max-w-xl gap-1 font-medium">
         <label htmlFor="database-choice">Database</label>
         <select id="database-choice" className={field + " w-full min-w-0"} value={database} onChange={event => setDatabase(event.target.value)}>

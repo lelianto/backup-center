@@ -1,3 +1,3 @@
-module github.com/lelianto/backup-center
+module github.com/lelianto/dbraft
 
 go 1.23

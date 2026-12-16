@@ -13,6 +13,6 @@ export async function dashboardRequest<T>(url: string, body?: object): Promise<T
   return data;
 }
 
-export const primaryButton = "rounded border border-teal-700 bg-teal-700 px-3 py-2 text-white disabled:opacity-45";
-export const secondaryButton = "rounded border border-slate-300 px-3 py-2 disabled:opacity-45";
-export const field = "rounded border border-slate-300 px-3 py-2";
+export const primaryButton = "rounded border border-raft-action bg-raft-action px-3 py-2 text-white disabled:opacity-45";
+export const secondaryButton = "rounded border border-raft-line px-3 py-2 disabled:opacity-45";
+export const field = "rounded border border-raft-line bg-raft-panel px-3 py-2";

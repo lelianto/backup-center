@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lelianto/backup-center/internal/remote"
-	"github.com/lelianto/backup-center/internal/retention"
+	"github.com/lelianto/dbraft/internal/remote"
+	"github.com/lelianto/dbraft/internal/retention"
 )
 
 type Catalog interface {

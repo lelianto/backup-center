@@ -2,14 +2,14 @@
 
 Remote backups store an age-encrypted archive and a JSON sidecar. The worker streams the archive back, compares SHA-256 and size, and then writes the HMAC-signed manifest. The HMAC authenticates manifest fields. Keep a trusted copy separately to protect access to the metadata if the remote is unavailable. A failed verification or manifest upload can leave an orphan encrypted object.
 
-Use the manifest path printed by `backup-center backup` or download a verified manifest from the dashboard's Recovery card. To fetch it from Drive, copy the exact `Manifest` value returned by the CLI into the command below. Use the original rclone remote name and folder because the signed manifest contains the archive path. Set `BACKUP_MANIFEST_KEY_FILE` to the matching key in the recovery environment.
+Use the manifest path printed by `dbraft backup` or download a verified manifest from the dashboard's Recovery card. To fetch it from Drive, copy the exact `Manifest` value returned by the CLI into the command below. Use the original rclone remote name and folder because the signed manifest contains the archive path. Set `DBRAFT_MANIFEST_KEY_FILE` to the matching key in the recovery environment.
 
 ```sh
 umask 077
 restore_dir="$(mktemp -d)"
-rclone copyto --immutable -- 'gdrive:backup-center/REPLACE_WITH_BACKUP.age.json' "$restore_dir/manifest.json"
-./backup-center verify -manifest "$restore_dir/manifest.json"
-./backup-center restore-archive -manifest "$restore_dir/manifest.json" \
+rclone copyto --immutable -- 'gdrive:dbraft/REPLACE_WITH_BACKUP.age.json' "$restore_dir/manifest.json"
+./dbraft verify -manifest "$restore_dir/manifest.json"
+./dbraft restore-archive -manifest "$restore_dir/manifest.json" \
   -identity /secure/identity.txt -output "$restore_dir/recovered.dump"
 ```
 
