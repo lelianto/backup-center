@@ -25,6 +25,19 @@ func (c Catalog) List(ctx context.Context) ([]string, error) {
 	return c.list(ctx, "")
 }
 
+func (c Catalog) Delete(ctx context.Context, id string) error {
+	manifest, err := c.Verify(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, path := range []string{manifest.Path, manifest.Path + ".json"} {
+		if err := exec.CommandContext(ctx, "rclone", "deletefile", "--", path).Run(); err != nil {
+			return errors.New("remote deletion failed")
+		}
+	}
+	return nil
+}
+
 // Reconcile verifies the original archive or proves both objects are absent before retry.
 func (c Catalog) Reconcile(ctx context.Context, id string) (bool, error) {
 	if !backupID.MatchString(id) {
@@ -151,20 +164,71 @@ func (c Catalog) authenticatedManifest(ctx context.Context, id string) (Manifest
 	return m, nil
 }
 
-func (c Catalog) Quota(ctx context.Context) (any, error) {
-	name, _, _ := strings.Cut(c.Destination, ":")
+type storageQuota struct {
+	Total *int64 `json:"total"`
+	Used  *int64 `json:"used"`
+	Free  *int64 `json:"free"`
+}
+
+type storageDestination struct {
+	Destination string `json:"destination"`
+	Backend     string `json:"backend"`
+}
+
+type storageUsage struct {
+	storageQuota
+	storageDestination
+	BackupBytes *int64 `json:"backupBytes"`
+}
+
+func (c Catalog) StorageDestination(ctx context.Context) (any, error) {
+	return c.storageDestination(ctx)
+}
+
+func (c Catalog) storageDestination(ctx context.Context) (storageDestination, error) {
 	if !remotePattern.MatchString(c.Destination) {
-		return nil, errors.New("invalid remote")
+		return storageDestination{}, errors.New("invalid remote")
 	}
-	output, err := exec.CommandContext(ctx, "rclone", "about", name+":", "--json").Output()
+	name, _, _ := strings.Cut(c.Destination, ":")
+	destination := storageDestination{Destination: c.Destination}
+	if output, err := storageCommand(ctx, time.Second, "listremotes", "--long"); err == nil {
+		for _, line := range strings.Split(string(output), "\n") {
+			if fields := strings.Fields(line); len(fields) >= 2 && strings.EqualFold(fields[0], name+":") {
+				destination.Backend = fields[1]
+				break
+			}
+		}
+	}
+	return destination, nil
+}
+
+func storageCommand(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
+	commandCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return exec.CommandContext(commandCtx, "rclone", args...).Output()
+}
+
+func (c Catalog) Quota(ctx context.Context) (any, error) {
+	destination, err := c.storageDestination(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var quota struct {
-		Total *int64 `json:"total"`
-		Used  *int64 `json:"used"`
-		Free  *int64 `json:"free"`
+	usage := storageUsage{storageDestination: destination}
+	if output, err := storageCommand(ctx, 10*time.Second, "size", "--json", "--max-depth", "1",
+		"--include", "/*.age", "--include", "/*.age.json", "--", c.Destination); err == nil {
+		var size struct {
+			Bytes    *int64 `json:"bytes"`
+			Sizeless int64  `json:"sizeless"`
+		}
+		if json.Unmarshal(output, &size) == nil && size.Sizeless == 0 && size.Bytes != nil && *size.Bytes >= 0 {
+			usage.BackupBytes = size.Bytes
+		}
 	}
-	err = json.Unmarshal(output, &quota)
-	return quota, err
+	if output, err := storageCommand(ctx, 4*time.Second, "about", c.Destination, "--json"); err == nil {
+		var quota storageQuota
+		if json.Unmarshal(output, &quota) == nil {
+			usage.storageQuota = quota
+		}
+	}
+	return usage, nil
 }

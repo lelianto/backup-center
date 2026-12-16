@@ -1,10 +1,9 @@
 import {dbraftEnv} from "../../../lib/env";
 import {NextRequest} from "next/server";
-import {execFile} from "node:child_process";
-import {promisify} from "node:util";
 import {databaseFor, databases, RequestError} from "../../../lib/databases";
 import {checkOrigin, failure, json, readBody, workerManagement} from "../../../lib/management-http";
-import {history, policy, savePolicy} from "../../../lib/management-state";
+import {history, maxHistoryPage, policy, savePolicy} from "../../../lib/management-state";
+import {legacyStorageUsage, storageUsage} from "../../../lib/storage-usage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,7 +20,7 @@ export async function GET(req: NextRequest) {
     switch (view) {
       case "history": {
         const page = Number(query.get("page") || "1");
-        if (!Number.isSafeInteger(page) || page < 1 || page > 100000) throw new RequestError(400, "Invalid page");
+        if (!Number.isSafeInteger(page) || page < 1 || page > maxHistoryPage) throw new RequestError(400, "Invalid page");
         return json(await history(db, page));
       }
       case "alerts": {
@@ -29,17 +28,18 @@ export async function GET(req: NextRequest) {
         if (!response.ok) throw Error("Alerts unavailable");
         return json(await response.json());
       }
+      case "storage-destination":
       case "storage": {
-        if (!db.legacy || db.managementToken) {
-          const response = await workerManagement(db, "storage");
-          if (!response.ok) throw Error("Storage unavailable");
-          return json(await response.json());
+        const destinationOnly = view === "storage-destination";
+        if (db.managed && !db.managed.storage) return json(storageUsage(null, false));
+        if (db.legacy && !db.managementToken) return json(await legacyStorageUsage(dbraftEnv("REMOTE"), req.signal, destinationOnly));
+        try {
+          const response = await workerManagement(db, destinationOnly ? "storage?view=destination" : "storage");
+          if (response.ok) return json(storageUsage(await response.json(), true, db.managed?.storage));
+        } catch {
+          // Keep the configured destination visible when its usage cannot be read.
         }
-        const remote = dbraftEnv("REMOTE");
-        if (!remote || !/^[A-Za-z0-9_-]+:[A-Za-z0-9_/-]*$/.test(remote)) throw Error("Remote not configured");
-        const {stdout} = await promisify(execFile)("rclone", ["about", remote.split(":")[0] + ":", "--json"], {timeout: 15000, maxBuffer: 65536});
-        const {total, used, free} = JSON.parse(stdout);
-        return json({total: total ?? null, used: used ?? null, free: free ?? null});
+        return json(storageUsage(null, true, db.managed?.storage));
       }
       case "policy":
         return json(policy(db));
@@ -65,6 +65,16 @@ export async function POST(req: NextRequest) {
       const response = await workerManagement(db, `retention?days=${days}&minKeep=${minKeep}`, "POST");
       if (!response.ok) throw Error("Dry run unavailable");
       return json(await response.json());
+    }
+    if (body.action === "retention-delete") {
+      if (body.confirm !== "DELETE" || !Array.isArray(body.ids) || body.ids.length < 1 || body.ids.length > 100 ||
+          body.ids.some(id => typeof id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(id))) {
+        throw new RequestError(400, "Select the backup IDs and type DELETE to confirm.");
+      }
+      const {days, minKeep} = policy(db);
+      const response = await workerManagement(db, `retention/delete?days=${days}&minKeep=${minKeep}`, "POST", {ids: body.ids, confirm: body.confirm});
+      const result = await response.json();
+      return json(result, response.status);
     }
     throw new RequestError(400, "Unknown action");
   } catch (error) {

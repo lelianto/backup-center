@@ -1,23 +1,59 @@
 "use client";
 
 import {FormEvent, useEffect, useState} from "react";
+import {Activity, Bell, CheckCircle2, HardDrive, History as HistoryIcon, RefreshCw} from "lucide-react";
+import {toast} from "sonner";
 import {Card} from "./ui/card";
-import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
+import {Pagination} from "./ui/pagination";
+import {dangerButton, dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 import type {Policy} from "../lib/management-state";
+import type {StorageUsage} from "../lib/storage-usage";
+import {storageProviderName} from "../lib/storage-label";
 
 type Execution = {ID: string; Status: string; Started: string; Finished: string};
-type History = {items: Execution[]; total: number; page: number};
-type Quota = {total: number | null; used: number | null; free: number | null};
+type History = {
+  items: Execution[];
+  latest?: Execution;
+  total: number;
+  page: number;
+  pageSize: number;
+  pageCount: number;
+};
 type BackupAlert = {id: string; kind: "failed" | "stalled"; since: string};
 type Plan = {candidates: string[]; unverified: string[]; verifiedCount: number};
-const size = (n: number | null) => n === null ? "Unavailable" : (n / 1e9).toFixed(2) + " GB";
+const sizeNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
+function size(bytes: number) {
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let unit = 0;
+  while (bytes >= 1000 && unit < units.length - 1) {
+    bytes /= 1000;
+    unit++;
+  }
+  return `${sizeNumber.format(bytes)} ${units[unit]}`;
+}
 
-export function Management({database}: {database: string}) {
+const date = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
+const statusNames: Record<string, string> = {succeeded: "Succeeded", failed: "Failed", running: "Running"};
+
+function timestamp(value: string) {
+  const time = Date.parse(value);
+  return Number.isFinite(time) && time > 0 ? date.format(time) : "—";
+}
+
+function statusLabel(status: string) {
+  return statusNames[status] ?? status;
+}
+
+export function Management({database, view, historyVersion}: {
+  database: string; view: "overview" | "retention"; historyVersion: number;
+}) {
+  const overview = view === "overview";
   const url = databaseURL("/api/manage", database);
   const [alerts, setAlerts] = useState<BackupAlert[]>();
   const [alertsUnavailable, setAlertsUnavailable] = useState(false);
-  const [quota, setQuota] = useState<Quota>();
+  const [quota, setQuota] = useState<StorageUsage | null>();
   const [history, setHistory] = useState<History>();
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [historyRefresh, setHistoryRefresh] = useState(0);
   const [historyError, setHistoryError] = useState("");
@@ -27,10 +63,12 @@ export function Management({database}: {database: string}) {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [plan, setPlan] = useState<Plan>();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [confirmation, setConfirmation] = useState("");
 
   useEffect(() => {
     let current = true;
-    dashboardRequest<Quota>(url + "&view=storage").then(q => {if (current) setQuota(q);}).catch(() => {});
+    if (overview) return;
     dashboardRequest<Policy>(url + "&view=policy").then(p => {
       if (!current) return;
       setPolicy(p);
@@ -38,19 +76,40 @@ export function Management({database}: {database: string}) {
       setKeep(p.minKeep);
     }).catch(error => {if (current) setMessage(error.message);});
     return () => {current = false;};
-  }, [url]);
+  }, [overview, url]);
 
   useEffect(() => {
+    if (!overview) return;
     let current = true;
-    setHistory(undefined);
+    dashboardRequest<StorageUsage>(url + "&view=storage").then(q => {
+      if (current) setQuota(q);
+    }).catch(() => {if (current) setQuota(null);});
+    return () => {current = false;};
+  }, [historyVersion, overview, url]);
+
+  useEffect(() => {
+    if (!overview) return;
+    let current = true;
+    setHistoryLoading(true);
     setHistoryError("");
     dashboardRequest<History>(url + "&view=history&page=" + page).then(result => {
-      if (current) setHistory(result);
-    }).catch(error => {if (current) setHistoryError(error.message);});
+      if (!current) return;
+      if (result.page > result.pageCount) {
+        setPage(result.pageCount);
+        return;
+      }
+      setHistory(result);
+      setHistoryLoading(false);
+    }).catch(error => {
+      if (!current) return;
+      setHistoryError(error.message);
+      setHistoryLoading(false);
+    });
     return () => {current = false;};
-  }, [page, historyRefresh, url]);
+  }, [page, historyRefresh, historyVersion, overview, url]);
 
   useEffect(() => {
+    if (!overview) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
@@ -71,7 +130,7 @@ export function Management({database}: {database: string}) {
       current = false;
       clearTimeout(timer);
     };
-  }, [url]);
+  }, [overview, url]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -81,7 +140,7 @@ export function Management({database}: {database: string}) {
     try {
       await dashboardRequest(url, {action: "retention-policy", days, minKeep: keep});
       setPolicy({days, minKeep: keep, configured: true});
-      setMessage("Policy saved.");
+      toast.success("Retention policy saved");
     } catch (error) {
       setMessage((error as Error).message);
     } finally {
@@ -93,8 +152,11 @@ export function Management({database}: {database: string}) {
     setBusy("Verifying encrypted backups…");
     setMessage("");
     setPlan(undefined);
+    setSelected([]);
+    setConfirmation("");
     try {
       setPlan(await dashboardRequest<Plan>(url, {action: "retention-dry-run"}));
+      toast.success("Retention preview ready");
     } catch (error) {
       setMessage((error as Error).message);
     } finally {
@@ -102,47 +164,115 @@ export function Management({database}: {database: string}) {
     }
   }
 
-  const dirty = policy?.days !== days || policy?.minKeep !== keep;
-  return <section className="space-y-4">
-    <Card className="space-y-2">
-      <h2 className="text-lg font-semibold">Backup alerts</h2>
-      <p role="status">{alertsUnavailable ? "Backup alerts unavailable." :
-        alerts ? (alerts.length ? `${alerts.length} backup alerts` : "No recent backup alerts.") : "Loading backup alerts…"}</p>
-      {alerts && alerts.length > 0 && <ul className="space-y-1 break-all text-sm">
-        {alerts.map(alert => <li key={alert.id}>
-          <strong>{alert.kind === "failed" ? "Failed" : "Stalled"}</strong> · {alert.id} · {alert.since}
-        </li>)}
-      </ul>}
-    </Card>
-    <Card>
-      <h2 className="text-lg font-semibold">Storage quota</h2>
-      <p>{quota ? `Used ${size(quota.used)} / ${size(quota.total)} · Free ${size(quota.free)}` : "Account quota unavailable"}</p>
-    </Card>
+  async function deleteBackups(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy("Rechecking eligibility and deleting backups…");
+    setMessage("");
+    try {
+      const result = await dashboardRequest<{deleted: string[]}>(url, {action: "retention-delete", ids: selected, confirm: confirmation});
+      setMessage(`Deleted ${result.deleted.length} backup${result.deleted.length === 1 ? "" : "s"}.`);
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setSelected([]);
+      setConfirmation("");
+      setPlan(undefined);
+      setBusy("");
+    }
+  }
 
-    <Card className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">Execution history</h2>
-        <button className={secondaryButton} onClick={() => setHistoryRefresh(value => value + 1)}>Refresh history</button>
-      </div>
-      {history ? <>
-        {history.items.length > 0 && <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead><tr><th scope="col">ID</th><th scope="col">Status</th><th scope="col">Started</th></tr></thead>
-            <tbody>{history.items.map(item => <tr key={item.ID}>
-              <td className="break-all pr-3">{item.ID}</td><td className="pr-3">{item.Status}</td><td>{item.Started}</td>
-            </tr>)}</tbody>
-          </table>
-        </div>}
-        <div className="flex flex-wrap items-center gap-2">
-          <p>{history.total} records</p>
-          <button className={secondaryButton} disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
-          <button className={secondaryButton} disabled={page * 20 >= history.total} onClick={() => setPage(page + 1)}>Next</button>
+  if (overview) {
+    const used = quota?.used;
+    const total = quota?.total;
+    const usage = used != null && total != null && total > 0 ? Math.min(100, Math.max(0, used / total * 100)) : null;
+    const quotaDetail = used != null && total != null ? `${size(used)} used of ${size(total)}` :
+      quota?.free != null ? `${size(quota.free)} free` : used != null ? `${size(used)} used` : total != null ? `${size(total)} capacity` : null;
+    const latest = history?.latest;
+    const pageLoading = historyLoading || (!historyError && history?.page !== page);
+    const firstResult = history ? (history.page - 1) * history.pageSize + 1 : 0;
+    const resultRange = history?.total
+      ? `${firstResult.toLocaleString()}–${(firstResult + history.items.length - 1).toLocaleString()} of ${history.total.toLocaleString()} ${history.total === 1 ? "execution" : "executions"}`
+      : "0 executions";
+    return <div className="overview-layout">
+      <section className="overview-metrics panel" aria-label="Backup summary">
+        <div className="metric">
+          <div className="metric-label"><HistoryIcon size={17} aria-hidden="true"/>Backup executions</div>
+          <strong className="metric-value">{history?.total.toLocaleString() ?? "—"}</strong>
+          <span className="metric-detail">Recorded by this worker</span>
         </div>
-      </> : <p role="status">{historyError || "Loading history…"}</p>}
-    </Card>
+        <div className="metric">
+          <div className="metric-label"><Activity size={17} aria-hidden="true"/>Latest execution</div>
+          <strong className="metric-value">{latest ? statusLabel(latest.Status) : history ? "No activity" : "—"}</strong>
+          <span className="metric-detail">{latest ? timestamp(latest.Started) : history ? "No execution recorded" : historyError ? "History unavailable" : "Loading history…"}</span>
+        </div>
+        <div className="metric" role="group" aria-labelledby="storage-used-label">
+          <div className="metric-label" id="storage-used-label"><HardDrive size={17} aria-hidden="true"/>Storage used</div>
+          {quota === undefined ? <span className="metric-detail">Loading storage…</span> :
+            quota?.configured === false ? <a className="storage-setup-link" href="#connections">Set up a backup destination</a> : <>
+              <strong className="metric-value">{quota?.backupBytes != null ? size(quota.backupBytes) : "—"}</strong>
+              <div className="storage-destination">
+                <strong>{quota?.backend || quota?.destination ? storageProviderName(quota.backend) : "Backup destination"}</strong>
+                {quota?.destination && <span className="metric-detail">{quota.destination}</span>}
+              </div>
+              <span className="metric-detail">{quota?.backupBytes != null ? "Backup archives and manifests" : "Backup size unavailable"}</span>
+              <span className="metric-detail">{quotaDetail ? `Provider quota: ${quotaDetail}` : "Provider quota unavailable"}</span>
+              {used != null && total != null && quota?.free != null && <span className="metric-detail">{size(quota.free)} free</span>}
+              {usage !== null && <div className="storage-meter" role="meter" aria-label="Provider quota used" aria-valuemin={0}
+                aria-valuemax={100} aria-valuenow={Math.round(usage)}><span style={{width: usage + "%"}}/></div>}
+            </>}
+        </div>
+      </section>
+      <div className="overview-content">
+        <Card className="history-panel p-0 sm:p-0">
+          <div className="panel-header">
+            <h2>Execution history</h2>
+            <button className={secondaryButton} aria-disabled={pageLoading}
+              onClick={() => {if (!pageLoading) setHistoryRefresh(value => value + 1);}}>
+              <RefreshCw size={15} aria-hidden="true"/>Refresh
+            </button>
+          </div>
+          {history ? <>
+            {history.items.length > 0 ? <div className="overflow-x-auto" aria-busy={pageLoading}>
+              <table className="history-table">
+                <thead><tr><th scope="col">Execution ID</th><th scope="col">Status</th><th scope="col" className="history-time">Started</th></tr></thead>
+                <tbody>{history.items.map(item => <tr key={item.ID}>
+                  <td>
+                    <span className="execution-id">{item.ID}</span>
+                    <span className="history-mobile-time">{timestamp(item.Started)}</span>
+                  </td>
+                  <td><span className="execution-status" data-status={item.Status}>{statusLabel(item.Status)}</span></td>
+                  <td className="history-time whitespace-nowrap text-raft-muted">{timestamp(item.Started)}</td>
+                </tr>)}</tbody>
+              </table>
+            </div> : <p className="panel-empty">No backups have run for this database yet.</p>}
+            <div className="history-footer">
+              <p role="status">{pageLoading ? `Loading page ${page}…` : resultRange}</p>
+              <Pagination page={history.page} pageCount={history.pageCount} pending={pageLoading} onChange={setPage}/>
+              {historyError && <p role="alert" className="text-raft-danger basis-full">{historyError}. Refresh to try again.</p>}
+            </div>
+          </> : <p className={historyError ? "panel-empty text-raft-danger" : "panel-empty"} role="status">{historyError || "Loading history…"}</p>}
+        </Card>
+        <Card className="alerts-panel space-y-4">
+          <div className="flex items-center gap-2.5"><Bell size={17} className="text-raft-muted" aria-hidden="true"/><h2>Backup alerts</h2></div>
+          {alertsUnavailable ? <p role="status" className="notice notice-error">Alerts are temporarily unavailable.</p> :
+            !alerts ? <p role="status" className="text-sm text-raft-muted">Loading alerts…</p> :
+            alerts.length === 0 ? <div className="alert-empty">
+              <CheckCircle2 size={21} aria-hidden="true"/>
+              <div><p>No recent alerts</p><span>Failures and stalled executions appear here.</span></div>
+            </div> : <ul className="alert-list">
+              {alerts.map(alert => <li key={alert.id}>
+                <strong>{alert.kind === "failed" ? "Failed" : "Stalled"}</strong>
+                <span className="execution-id">{alert.id}</span><span>{timestamp(alert.since)}</span>
+              </li>)}
+            </ul>}
+        </Card>
+      </div>
+    </div>;
+  }
 
-    <Card className="space-y-3">
-      <h2 className="text-lg font-semibold">Retention</h2>
+  const dirty = policy?.days !== days || policy?.minKeep !== keep;
+  return <Card className="space-y-5">
+      <h2 className="text-lg font-semibold">Backup policy</h2>
       <form className="flex flex-wrap items-end gap-3" onSubmit={save}>
         <label className="grid gap-1">Days to keep
           <input className={field + " w-36"} type="number" min={1} max={3650} required
@@ -154,21 +284,29 @@ export function Management({database}: {database: string}) {
         </label>
         <button className={primaryButton} disabled={!!busy || !policy || (!dirty && policy.configured)}>Save policy</button>
         <button type="button" className={secondaryButton} disabled={!!busy || !policy || dirty} onClick={dryRun}>
-          Run verified dry run
+          Preview retention
         </button>
       </form>
-      <p role="status">{busy || message}</p>
-      {plan && <div className="space-y-2 text-sm">
+      <div aria-live="polite">{(busy || message) && <p className="notice">{busy || message}</p>}</div>
+      {plan && <div className="notice space-y-2">
         <p>{plan.verifiedCount} verified · {plan.candidates.length} candidates · {plan.unverified.length} unverified</p>
-        {plan.candidates.length > 0 && <div>
+        {plan.candidates.length > 0 && <form className="space-y-2" onSubmit={deleteBackups}>
           <h3 className="font-semibold">Candidates</h3>
-          <ul>{plan.candidates.map(id => <li className="break-all" key={id}>{id}</li>)}</ul>
-        </div>}
+          <ul>{plan.candidates.map(id => <li className="break-all" key={id}><label className="inline-flex items-center gap-2">
+            <input type="checkbox" checked={selected.includes(id)} disabled={!!busy || dirty || (selected.length >= 100 && !selected.includes(id))}
+              onChange={event => setSelected(previous => event.target.checked ? [...previous, id] : previous.filter(item => item !== id))}/>{id}
+          </label></li>)}</ul>
+          {selected.length > 0 && <div className="flex flex-wrap items-end gap-2">
+            <label className="grid gap-1">Type DELETE to confirm permanent removal
+              <input className={field} value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" disabled={!!busy || dirty}/>
+            </label>
+            <button className={dangerButton} disabled={!!busy || dirty || confirmation !== "DELETE"}>Delete selected backups</button>
+          </div>}
+        </form>}
         {plan.unverified.length > 0 && <div>
           <h3 className="font-semibold">Unverified backups kept</h3>
           <ul>{plan.unverified.map(id => <li className="break-all" key={id}>{id}</li>)}</ul>
         </div>}
       </div>}
-    </Card>
-  </section>;
+    </Card>;
 }

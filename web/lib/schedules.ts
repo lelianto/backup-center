@@ -16,6 +16,12 @@ export async function sendmq(db: Database, path: string, method = "GET", payload
     redirect: "error", signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {
+    if (response.status === 403) {
+      const details = await response.json().catch(() => null);
+      if (details?.error?.code === "INSUFFICIENT_SCOPE") {
+        throw new RequestError(403, "The SendMQ API key requires schedules:read and schedules:write permissions.");
+      }
+    }
     if ([400, 402, 409, 429].includes(response.status)) {
       throw new RequestError(response.status, "SendMQ declined the schedule request. Check schedule state and workspace limits.");
     }

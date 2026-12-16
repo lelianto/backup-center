@@ -1,7 +1,34 @@
 # Dashboard
 
+For a step-by-step walkthrough, see [Panduan koneksi database dan Google Drive](dashboard-onboarding.md).
+
 Use Node 22.13 or later. From `web`, run `npm ci` and `npm run dev`. Set `DBRAFT_DASHBOARD_PASSWORD` to a random ASCII secret of at least 32 characters and `DBRAFT_DASHBOARD_ORIGIN` to the exact HTTPS origin in deployment. Use HTTPS and restrict access to the dashboard. Sign in with the username `admin`.
 
-Use the database picker to select the worker. The dashboard shows its execution history and storage quota, manages its SendMQ schedules and retention policy, and verifies backup recovery points. Select a schedule to edit, pause, run a trial, resume after confirming the trial backup succeeded, or delete it. Refresh schedules to update synchronization and trial status.
+Use the database picker to select a worker. The dashboard shows execution history and storage quota, manages SendMQ schedules and retention policy, and verifies backup recovery points. Select a schedule to edit, test, pause, resume, or cancel it. The dashboard checks that the trial reached `succeeded` on the worker before resuming a known trial.
 
-After recovery verification, download the signed manifest for the offline CLI. See the [management API](management.md) and [database isolation configuration](isolation.md).
+## Enable managed connections
+
+Run the dashboard as a persistent, self-hosted Node process with `dbraft`, `age`, `age-keygen`, `rclone`, and the native tools for the databases you support on its `PATH`. PostgreSQL connectivity tests use `psql`. MongoDB tests use `mongosh`. A matching native restore tool is required for database restores. Point `DBRAFT_LOCAL_BINARY` at an absolute `dbraft` path when needed. Build the dashboard and worker from the same version.
+
+Set `DBRAFT_MANAGEMENT_STATE_DIR` to a private persistent directory. Create a dedicated 32-byte key outside the checkout with mode `0600` and point `DBRAFT_MANAGED_KEY_FILE` at it. Keep a protected copy of this key for disaster recovery. The dashboard uses it to encrypt connection credentials at rest. Restrict database network access to this deployment, keep its work directory on encrypted storage, and give administrator access only to trusted operators. The dashboard starts one loopback-only worker per managed connection as needed. Existing configured workers continue to use the registry or legacy deployment settings. [Worker isolation](isolation.md)
+
+| Capability | One-time deployment setting |
+| --- | --- |
+| Existing rclone remotes | Use the existing service configuration or set `DBRAFT_RCLONE_CONFIG`. The dashboard lists valid remote names without returning credentials. |
+| Connect Google Drive | Set `DBRAFT_GOOGLE_CLIENT_ID` and `DBRAFT_GOOGLE_CLIENT_SECRET` through the secret manager. Register `<dashboard HTTPS origin>/api/connections/google/callback` on a Google OAuth web client. The dashboard connects with the `drive.file` scope. [OAuth web-server flow](https://developers.google.com/identity/protocols/oauth2/web-server) |
+| S3 or S3-compatible storage | Supply bucket credentials in the dashboard. For a custom S3 endpoint, add its exact HTTPS authority to `DBRAFT_S3_ENDPOINT_HOSTS`. Use a pre-created bucket with access limited to the backup prefix. |
+| SendMQ scheduled backups | Set `DBRAFT_MANAGED_TRIGGER_ORIGIN` to the dedicated public HTTPS origin and use the [delivery-only proxy](../deploy/managed-trigger.caddy). Keep the dashboard sign-in, database, and management routes private. |
+| Notification webhooks | Set `DBRAFT_ALERT_HOSTS` to a comma-separated list of permitted HTTPS hostnames. Use independent monitoring to detect a dashboard host outage. |
+| PostgreSQL trust store | Optionally set `DBRAFT_POSTGRES_CA_FILE` to the host CA bundle. Supply a provider-specific PEM CA in the connection form where required. |
+
+## Work from the dashboard
+
+1. Open **Connections**, select Neon, Supabase, PostgreSQL, or MongoDB, and enter a dedicated backup account’s connection URL. Use Neon’s direct endpoint, Supabase’s direct or session pooler endpoint on port 5432, or a TLS-enabled MongoDB endpoint with a database in the URI. **Test connection** checks connectivity from the dashboard host. **Save connection** reruns the test and encrypts the settings. [Neon direct connections](https://neon.com/docs/connect/connection-pooling) · [Supabase TLS instructions](https://supabase.com/docs/guides/database/psql)
+2. Generate and download an age identity or enter an existing public recipient. Store the identity separately. Select an existing remote, link Google Drive, or connect an S3 bucket. The worker keeps each connection’s archives in its own prefix. Use **Add another destination** to keep existing recovery points accessible while creating a separate backup destination for the same database.
+3. Save a scoped SendMQ key and use **Schedules** for recurring runs. **Run backup** accepts an execution ID, which is also the archive name prefix, and an optional timeout. In **Backup tools**, run the configuration check, download a local database dump, or copy an existing dump locally without sending the file to the server.
+4. In **Restore and verify archives**, select a recovery point or a local signed manifest. Verify the manifest, download a decrypted dump, or restore using the age identity into a separate empty managed database. PostgreSQL uses a single restore transaction. MongoDB can leave partial data on a failed restore, so use a disposable target. A logical database restore does not restore the provider's non-database services. [Recovery](recovery.md)
+5. In **Retention**, preview the current rule, select verified candidates, and type `DELETE`. The worker rechecks eligibility immediately before removal. A provider failure stops the batch and reports completed and unresolved backup IDs. In **External backup alerts**, set a webhook and send a test. Age-based alerts use successful SendMQ deliveries and are enabled by setting a maximum backup age.
+
+For a managed connection backed by Google Drive, **Open in Google Drive** appears in **Backup storage** and **Recovery** when the folder can be resolved. It opens the existing folder in a new tab and uses your Google account's existing access.
+
+The [management API](management.md) describes existing worker integrations.

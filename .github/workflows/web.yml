@@ -25,4 +25,7 @@ jobs:
       - run: npm audit --audit-level=high
       - run: npm run build
       - run: npm run typecheck
+      - run: npx playwright install --with-deps --only-shell chromium
       - run: npm test
+        env:
+          DBRAFT_BROWSER_TEST: '1'

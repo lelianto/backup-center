@@ -6,6 +6,8 @@ import {store} from "./store";
 
 export type Policy = {days: number; minKeep: number; configured: boolean};
 type Execution = {ID: string; Status: string; Started: string; Finished: string};
+const historyPageSize = 20;
+export const maxHistoryPage = 100_000;
 
 function stateDir(db: Database) {
   if (!db.stateDir) throw new RequestError(503, "State directory not configured");
@@ -71,11 +73,15 @@ export async function history(db: Database, page: number) {
             ["running", "failed", "succeeded"].includes(r.Status) &&
             typeof r.Started === "string" && typeof r.Finished === "string") up.run(r.ID, r.Status, r.Started, r.Finished);
       }
-      const itemsPage = sqlite.prepare(`SELECT id AS ID,status AS Status,started AS Started,finished AS Finished
-        FROM executions ORDER BY julianday(started) DESC,id LIMIT 20 OFFSET ?`).all((page - 1) * 20);
+      const ordered = sqlite.prepare(`SELECT id AS ID,status AS Status,started AS Started,finished AS Finished
+        FROM executions ORDER BY julianday(started) DESC,id LIMIT ? OFFSET ?`);
+      const itemsPage = ordered.all(historyPageSize, (page - 1) * historyPageSize) as Execution[];
       const count = sqlite.prepare("SELECT count(*) AS total FROM executions").get();
+      const total = Number(count?.total);
+      const pageCount = Math.max(1, Math.min(maxHistoryPage, Math.ceil(total / historyPageSize)));
+      const latest = page === 1 ? itemsPage[0] : ordered.get(1, 0) as Execution | undefined;
       sqlite.exec("COMMIT");
-      return {items: itemsPage, total: Number(count?.total), page};
+      return {items: itemsPage, total, page, pageSize: historyPageSize, pageCount, latest};
     } catch (error) {
       sqlite.exec("ROLLBACK");
       throw error;

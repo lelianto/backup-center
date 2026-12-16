@@ -1,0 +1,66 @@
+import {execFile} from "node:child_process";
+import {existsSync} from "node:fs";
+import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {promisify} from "node:util";
+import {dbraftEnv} from "./env";
+import type {ConnectionSettings} from "./managed-connections";
+import {RequestError} from "./request-error";
+
+const exec = promisify(execFile);
+
+export function serverToolEnv(): NodeJS.ProcessEnv {
+  const {PATH, TMPDIR, HOME, LANG, NODE_ENV} = process.env;
+  return {PATH, TMPDIR, HOME, LANG, NODE_ENV};
+}
+
+export async function connectionEnv(connection: ConnectionSettings, dir: string): Promise<NodeJS.ProcessEnv> {
+  const url = new URL(connection.url);
+  const env = serverToolEnv();
+  const caFile = join(dir, "db-ca.pem");
+  if (connection.ca) await writeFile(caFile, connection.ca, {mode: 0o600, flag: "wx"});
+  if (connection.provider === "mongo") {
+    if (connection.ca) url.searchParams.set("tlsCAFile", caFile);
+    const mongoConfig = join(dir, "mongo.yml");
+    await writeFile(mongoConfig, JSON.stringify({uri: url.href}), {mode: 0o600, flag: "wx"});
+    return {...env, DBRAFT_MONGO_CONFIG: mongoConfig};
+  }
+  const root = connection.ca ? caFile : dbraftEnv("POSTGRES_CA_FILE") ||
+    ["/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem"].find(path => existsSync(path));
+  if (!root) throw new RequestError(503, "The worker has no PostgreSQL trust store. Upload the database CA certificate.");
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const port = url.port || "5432";
+  const database = decodeURIComponent(url.pathname.slice(1));
+  const user = decodeURIComponent(url.username);
+  const password = decodeURIComponent(url.password);
+  if ([host, database, user].includes("*")) throw new RequestError(400, "Wildcards are unavailable in database credentials.");
+  const passFile = join(dir, "pgpass");
+  const line = [host, port, database, user, password].map(value => value.replace(/[\\:]/g, "\\$&")).join(":");
+  await writeFile(passFile, line + "\n", {mode: 0o600, flag: "wx"});
+  return {...env, PGHOST: host, PGPORT: port, PGUSER: user, PGDATABASE: database, PGPASSFILE: passFile,
+    PGSSLROOTCERT: root, PGSSLMODE: "verify-full", PGCONNECT_TIMEOUT: "10", PGGSSENCMODE: "disable",
+    PGCHANNELBINDING: url.searchParams.get("channel_binding") || undefined};
+}
+
+export async function testConnection(connection: ConnectionSettings, signal: AbortSignal) {
+  const dir = await mkdtemp(join(tmpdir(), "dbraft-check-"));
+  try {
+    const env = await connectionEnv(connection, dir);
+    const opts = {env, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), maxBuffer: 32_768};
+    if (connection.provider === "mongo") {
+      const script = join(dir, "ping.js");
+      const {uri} = JSON.parse(await readFile(join(dir, "mongo.yml"), "utf8"));
+      await writeFile(script, `if (new Mongo(${JSON.stringify(uri)}).getDB('admin').runCommand({ping: 1}).ok !== 1) quit(1);`, {mode: 0o600});
+      await exec("mongosh", ["--nodb", "--norc", "--quiet", "--file", script], opts);
+    } else {
+      await exec("psql", ["-XAtw", "-v", "ON_ERROR_STOP=1", "-c", "SELECT 1"], opts);
+    }
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new RequestError(503, "The database connection tool is missing on the worker.");
+    throw new RequestError(422, "Connection test failed. Check the worker network, database credentials, and trusted CA.");
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+}

@@ -1,0 +1,58 @@
+import {NextRequest} from "next/server";
+import {addManagedConnection, connectionSummary, getManagedConnection, managedConnections, managedEnabled, parseConnection, updateManagedConnection} from "../../../lib/managed-connections";
+import {checkOrigin, failure, json, readBody} from "../../../lib/management-http";
+import {testConnection} from "../../../lib/managed-tools";
+import {RequestError} from "../../../lib/request-error";
+import {changeManagedWorker} from "../../../lib/managed-worker";
+import {configuredDatabases} from "../../../lib/databases";
+import {storageRemoteBackends} from "../../../lib/managed-storage";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
+  try {
+    const connections = managedConnections().map(connectionSummary);
+    const workers = configuredDatabases().map(({id, name, type}) => ({id, name, provider: type}));
+    const backends = managedEnabled()
+      ? await storageRemoteBackends(req.signal).catch(() => ({})) : {};
+    return json({enabled: managedEnabled(), connections, workers, backends});
+  } catch (error) {
+    return failure(error, "Connection settings unavailable");
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    checkOrigin(req, "manage");
+    if (!managedEnabled()) throw new RequestError(503, "Connection management has not been enabled on the server.");
+    const body = await readBody(req);
+    if (body.action === "duplicate") {
+      const previous = getManagedConnection(typeof body.id === "string" ? body.id : "");
+      const settings = parseConnection({name: body.name, provider: previous.provider, connectionURL: previous.url, ca: previous.ca});
+      await testConnection(settings, req.signal);
+      return json({connection: connectionSummary(addManagedConnection(settings))}, 201);
+    }
+    if (body.action !== "create" && body.action !== "test" && body.action !== "update") throw new RequestError(400, "Unknown connection action");
+    const settings = parseConnection(body);
+    if (body.action === "update") {
+      const connection = getManagedConnection(typeof body.id === "string" ? body.id : "");
+      const current = new URL(connection.url);
+      const replacement = new URL(settings.url);
+      if (settings.provider !== connection.provider || current.host !== replacement.host || current.pathname !== replacement.pathname ||
+          current.protocol !== replacement.protocol) {
+        throw new RequestError(400, "Add a separate connection to target another database.");
+      }
+      settings.ca ??= connection.ca;
+      await testConnection(settings, req.signal);
+      const update = () => updateManagedConnection(connection, {name: settings.name, url: settings.url, ca: settings.ca});
+      const saved = connection.url !== settings.url || connection.ca !== settings.ca ? await changeManagedWorker(connection, update) : update();
+      return json({connection: connectionSummary(saved)});
+    }
+    await testConnection(settings, req.signal);
+    if (body.action === "test") return json({connected: true});
+    return json({connection: connectionSummary(addManagedConnection(settings))}, 201);
+  } catch (error) {
+    return failure(error, "Connection settings could not be saved");
+  }
+}

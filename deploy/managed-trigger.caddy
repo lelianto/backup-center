@@ -1,0 +1,14 @@
+# This public hostname only forwards authenticated delivery requests to the private dashboard.
+{$DBRAFT_MANAGED_PUBLIC_HOST} {
+	@delivery {
+		method POST
+		path_regexp ^/api/delivery/managed-[a-f0-9-]{36}$
+		header_regexp X-SendMQ-Delivery-Id ^[^,[:space:]]{1,255}$
+	}
+	handle @delivery {
+		reverse_proxy {$DBRAFT_DASHBOARD_UPSTREAM:127.0.0.1:3000}
+	}
+	handle {
+		respond 404
+	}
+}

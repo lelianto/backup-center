@@ -8,6 +8,7 @@ async function equal(a:string,b:string){
  return diff===0;
 }
 export async function proxy(req:NextRequest){
+ if(req.method==="POST" && /^\/api\/delivery\/managed-[a-f0-9-]{36}$/.test(req.nextUrl.pathname))return NextResponse.next();
  const password=dbraftEnv("DASHBOARD_PASSWORD", "DASHBOARD_PASSWORD");
  if(!password || password.length<32)return new NextResponse("Dashboard not configured",{status:503});
  const expected="Basic "+btoa("admin:"+password);

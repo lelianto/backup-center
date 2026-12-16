@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0
+
+- Added dashboard onboarding and a connection catalog for Neon, Supabase, PostgreSQL, and MongoDB, with each saved connection mapped to its backup provider and folder.
+- Added managed backup destinations for Google Drive, S3-compatible storage, and existing rclone remotes. The dashboard can open a Drive folder and shows archive usage separately from provider quota.
+- Added configuration checks, local exports, encrypted backup runs with per-run timeout, signed-manifest verification, and restore into a separate empty managed database.
+- Added explicit retention deletion after a preview and HTTPS webhook delivery for failures and late backups.
+- Added a managed SendMQ delivery route and dashboard controls for paused schedules and trial runs. Live scheduling requires a SendMQ key with schedule permissions.
+- Added a shared responsive dashboard layout, a pure-black dark theme, and lightweight Light and Dark empty-state illustrations.
+
 ## v0.2.0
 
 - Added `dbraft check-config` to validate local tools, encryption settings, and the configured rclone remote before running an encrypted backup.

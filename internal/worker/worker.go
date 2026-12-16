@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,7 +24,8 @@ type Record struct {
 	Status      string
 	Started     time.Time
 	Finished    time.Time
-	UploadState string `json:",omitempty"`
+	UploadState string     `json:",omitempty"`
+	Deadline    *time.Time `json:",omitempty"`
 }
 type backupRunner func(context.Context, string, func() error) error
 
@@ -33,10 +35,13 @@ type Worker struct {
 	run      backupRunner
 	mu       sync.Mutex
 	delivery atomic.Pointer[Record]
+	drained  atomic.Bool
+	context  context.Context
 }
 
 const (
 	executionTimeout = 30 * time.Minute
+	maxManualTimeout = 2 * time.Hour
 	uploadPending    = "pending"
 	uploadStarted    = "started"
 )
@@ -45,13 +50,22 @@ var idPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{1,100}$")
 var deliveryIDPattern = regexp.MustCompile("^smq-[a-f0-9]{64}$")
 
 func New(token, dir string, run backupRunner) (*Worker, error) {
+	return NewWithContext(context.Background(), token, dir, run)
+}
+
+func NewWithContext(ctx context.Context, token, dir string, run backupRunner) (*Worker, error) {
 	if len(token) < 32 || dir == "" || run == nil {
 		return nil, errors.New("token, state directory and runner required")
 	}
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return nil, e
 	}
-	return &Worker{token: token, dir: dir, run: run}, nil
+	return &Worker{token: token, dir: dir, run: run, context: ctx}, nil
+}
+
+func (w *Worker) Wait() {
+	w.mu.Lock()
+	w.mu.Unlock()
 }
 func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+w.token)) != 1 {
@@ -65,6 +79,15 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		http.Error(rw, "method not allowed", 405)
 		return
+	}
+	timeout := executionTimeout
+	if value := r.Header.Get("X-DBRaft-Timeout-Seconds"); value != "" {
+		seconds, err := strconv.Atoi(value)
+		if r.Method != http.MethodPost || r.Header.Get("X-SendMQ-Delivery-Id") != "" || err != nil || seconds < 1 || seconds > int(maxManualTimeout/time.Second) {
+			http.Error(rw, "invalid backup timeout", http.StatusBadRequest)
+			return
+		}
+		timeout = time.Duration(seconds) * time.Second
 	}
 	keys := r.Header.Values("Idempotency-Key")
 	deliveries := r.Header.Values("X-SendMQ-Delivery-Id")
@@ -112,6 +135,11 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "worker busy", 503)
 		return
 	}
+	if w.drained.Load() || w.context.Err() != nil {
+		w.mu.Unlock()
+		http.Error(rw, "worker configuration changing", http.StatusServiceUnavailable)
+		return
+	}
 	background := false
 	defer func() {
 		if !background {
@@ -131,6 +159,10 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec := Record{ID: id, Status: "running", Started: time.Now().UTC()}
+	if timeout != executionTimeout {
+		deadline := rec.Started.Add(timeout)
+		rec.Deadline = &deadline
+	}
 	if len(deliveries) > 0 {
 		rec.UploadState = uploadPending
 	}
@@ -146,7 +178,7 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer w.mu.Unlock()
 			defer w.delivery.Store(nil)
-			if _, err := w.finish(context.Background(), rec, path, w.run); err != nil {
+			if _, err := w.finish(w.context, rec, path, w.run); err != nil && w.context.Err() == nil {
 				slog.Error("Could not persist backup result", "execution", rec.ID)
 			}
 		}()
@@ -166,7 +198,12 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (w *Worker) finish(ctx context.Context, rec Record, path string, run backupRunner) (Record, error) {
-	ctx, cancel := context.WithTimeout(ctx, executionTimeout)
+	var cancel context.CancelFunc
+	if rec.Deadline == nil {
+		ctx, cancel = context.WithTimeout(ctx, executionTimeout)
+	} else {
+		ctx, cancel = context.WithDeadline(ctx, *rec.Deadline)
+	}
 	defer cancel()
 	beforeUpload := func() error {
 		if rec.UploadState != uploadPending {
@@ -176,6 +213,9 @@ func (w *Worker) finish(ctx context.Context, rec Record, path string, run backup
 		return saveRecord(w.dir, path, rec, false)
 	}
 	if err := run(ctx, rec.ID, beforeUpload); err != nil {
+		if w.context.Err() != nil && deliveryIDPattern.MatchString(rec.ID) {
+			return rec, w.context.Err()
+		}
 		rec.Status = "failed"
 		slog.Error("Backup execution failed", "event", "backup_failed", "execution", rec.ID)
 	} else {

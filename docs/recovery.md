@@ -22,7 +22,7 @@ pg_restore --exit-on-error --no-owner --no-privileges --dbname="$PGDATABASE" "$r
 
 Check representative rows and application queries in the restored database. For MongoDB, follow the [MongoDB recovery notes](mongodb.md).
 
-The verified retention dry run discovers archives and manifests in the selected database's folder. It rechecks each signed manifest and its remote bytes. It keeps every unverified archive, the configured minimum of verified backups, and every verified backup within the configured age limit. It uses the signed verification timestamp as the age reference. The result reports candidate IDs only. No remote deletion operation is exposed. An inventory error or an expired verification deadline makes the dry run unavailable.
+The retention preview discovers archives and manifests in the selected database's folder. It rechecks each signed manifest and its remote bytes. It keeps every unverified archive, the configured minimum of verified backups, and every verified backup within the configured age limit. It uses the signed verification timestamp as the age reference. The preview reports candidate IDs. An administrator can explicitly select and confirm deletion from the dashboard. The worker recalculates the saved policy, rejects a batch that includes any ineligible ID, and stops on the first remote failure. If removing an archive and its sidecar is interrupted, an unverified remainder may need operator reconciliation. [Dashboard](dashboard.md)
 
 Pipeline tests use real age and the rclone local backend. The PostgreSQL integration test is opt-in.
 
