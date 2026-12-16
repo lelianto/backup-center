@@ -1,0 +1,34 @@
+import {NextRequest} from "next/server";
+import {databaseFor, RequestError} from "../../../lib/databases";
+import {checkOrigin, failure, json, readBody, workerManagement} from "../../../lib/management-http";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
+  try {
+    const db = databaseFor(req.nextUrl.searchParams.get("database"));
+    const response = await workerManagement(db, "recovery");
+    if (!response.ok) throw Error("Recovery inventory unavailable");
+    return json(await response.json());
+  } catch (error) {
+    return failure(error, "Recovery inventory unavailable");
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    checkOrigin(req, "manage");
+    const db = databaseFor(req.nextUrl.searchParams.get("database"));
+    const {id, action} = await readBody(req);
+    if (action !== "verify" || typeof id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) {
+      throw new RequestError(400, "Invalid recovery request");
+    }
+    const response = await workerManagement(db, "recovery?id=" + encodeURIComponent(id), "POST");
+    if (response.status === 422) throw new RequestError(422, "Backup could not be verified");
+    if (!response.ok) throw Error("Verification unavailable");
+    return json(await response.json());
+  } catch (error) {
+    return failure(error, "Recovery verification unavailable");
+  }
+}

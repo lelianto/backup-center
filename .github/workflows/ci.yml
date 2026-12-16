@@ -11,7 +11,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: sudo apt-get update && sudo apt-get install -y age rclone
+      - run: sudo apt-get update && sudo apt-get install -y age rclone postgresql postgresql-client libpq-dev jq
       - run: go test -race ./...
+      - run: bash tests/restore-drill.sh
       - run: go vet ./...
       - run: go build ./cmd/backup-center

@@ -46,6 +46,11 @@ var recipientPattern=regexp.MustCompile("^age1[0-9a-z]+$")
 // Run accepts a source, never a preexisting upload file. Only successful
 // age output can reach rclone. Remote names must be unique per backup.
 func Run(ctx context.Context,src backup.Source,recipient,destination,name string)(backup.Result,error){
+ return RunWithUploadCheck(ctx,src,recipient,destination,name,nil)
+}
+
+// RunWithUploadCheck records the upload boundary before the first remote side effect.
+func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, destination, name string, beforeUpload func() error) (backup.Result,error) {
  if !recipientPattern.MatchString(recipient){return backup.Result{},errors.New("native age public recipient required")}
  if !remotePattern.MatchString(destination) || !namePattern.MatchString(name){return backup.Result{},errors.New("invalid remote or backup name")}
  key,err:=manifestKey();if err!=nil{return backup.Result{},err}
@@ -55,9 +60,10 @@ func Run(ctx context.Context,src backup.Source,recipient,destination,name string
  local:=filepath.Join(dir,name)
  result,err:=backup.Run(ctx,encryptedSource{src,recipient},local)
  if err!=nil{return backup.Result{},err}
- target:=strings.TrimRight(destination,"/")
- if !strings.HasSuffix(target,":"){target+="/"}
- target+=name
+ if beforeUpload!=nil {
+  if err:=beforeUpload();err!=nil{return backup.Result{},err}
+ }
+ target:=backupPath(destination,name)
  cmd:=exec.CommandContext(ctx,"rclone","copyto","--immutable","--",local,target)
  cmd.Stderr=io.Discard
  if err=cmd.Run();err!=nil{return backup.Result{},fmt.Errorf("encrypted upload failed: %w",err)}
@@ -73,4 +79,12 @@ func Run(ctx context.Context,src backup.Source,recipient,destination,name string
  cmd=exec.CommandContext(ctx,"rclone","copyto","--immutable","--",manifest,target+".json")
  if err=cmd.Run();err!=nil{return backup.Result{},fmt.Errorf("manifest upload failed: %w",err)}
  return result,nil
+}
+
+func backupPath(destination, name string) string {
+	target := strings.TrimRight(destination, "/")
+	if !strings.HasSuffix(target, ":") {
+		target += "/"
+	}
+	return target + name
 }

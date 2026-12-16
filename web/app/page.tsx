@@ -1,23 +1,80 @@
 "use client";
-import {useState} from "react";
+
+import {useEffect, useState} from "react";
 import {Card} from "../components/ui/card";
 import {Management} from "../components/management";
+import {Recovery} from "../components/recovery";
 import {Schedules} from "../components/schedules";
-export default function Page(){
- const [id,setId]=useState("");
- const [result,setResult]=useState("");
- const [busy,setBusy]=useState(false);
- async function action(method:string){
- setBusy(true);
- try{const r=await fetch("/api/backup?id="+encodeURIComponent(id),{method,headers:{"x-backup-action":"run"}});setResult(await r.text());}catch{setResult("Request failed; check execution status before retrying.");}finally{setBusy(false);}
- }
- return <main className="mx-auto max-w-6xl space-y-6 p-6 md:p-10">
- <header><p className="text-sm font-semibold text-teal-700">BACKUP CENTER / CONTROL PLANE</p><h1 className="mt-2 text-3xl font-bold">Overview</h1><p className="text-slate-500">Self-hosted encrypted database backups</p></header>
- <Management/>
- <Schedules/>
- <Card><h2 className="text-lg font-semibold">Backup execution</h2><p className="mb-4 text-sm text-slate-500">Use the same execution ID to check or replay an existing job.</p><label htmlFor="execution" className="block text-sm font-medium">Execution ID</label><input id="execution" className="my-2 w-full rounded-md border p-2" value={id} onChange={e=>setId(e.target.value)} placeholder="project-20261214"/>
- <div className="flex flex-wrap gap-2"><button disabled={busy||!id} onClick={()=>action("POST")} className="rounded-md bg-teal-700 px-4 py-2 text-white">Run backup</button><button disabled={busy||!id} onClick={()=>action("GET")} className="rounded-md border px-4 py-2">Check execution</button></div>
- <pre aria-live="polite" className="mt-4 whitespace-pre-wrap break-all rounded-md bg-slate-100 p-3 text-sm">{busy?"Request in progress…":result||"No execution selected"}</pre></Card>
- <div className="grid gap-4 md:grid-cols-2"><Card><h2 className="font-semibold">Recovery</h2><p className="mt-2 text-sm text-slate-500">Use the offline identity and restore-archive CLI. Browser-based recovery is disabled.</p></Card><Card><h2 className="font-semibold">Retention</h2><p className="mt-2 text-sm text-slate-500">Dry-run planner only. No automatic deletion.</p></Card></div>
- </main>;
+import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
+
+type DatabaseOption = {id: string; name: string; type: string};
+
+function BackupExecution({database}: {database: string}) {
+  const [id, setID] = useState("");
+  const [result, setResult] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function action(method: string) {
+    setBusy(true);
+    try {
+      const response = await fetch(databaseURL("/api/backup", database, {id}), {method, headers: {"x-backup-action": "run"}});
+      setResult(await response.text());
+    } catch {
+      setResult("Request failed. Check the execution status before retrying.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const valid = /^[a-zA-Z0-9_-]{1,100}$/.test(id);
+  return <Card className="space-y-3">
+    <h2 className="text-lg font-semibold">Backup execution</h2>
+    <label className="grid max-w-xl gap-1">Execution ID
+      <input className={field} disabled={busy} value={id} onChange={event => setID(event.target.value)} placeholder="project-20261214"/>
+    </label>
+    <div className="flex flex-wrap gap-2">
+      <button disabled={busy || !valid || /^smq-[a-f0-9]{64}$/.test(id)} onClick={() => action("POST")} className={primaryButton}>Run backup</button>
+      <button disabled={busy || !valid} onClick={() => action("GET")} className={secondaryButton}>Check execution</button>
+    </div>
+    <pre aria-live="polite" className="whitespace-pre-wrap break-all rounded-md bg-slate-100 p-3 text-sm">
+      {busy ? "Request in progress…" : result || "Use the same execution ID when checking a backup."}
+    </pre>
+  </Card>;
+}
+
+export default function Page() {
+  const [connections, setConnections] = useState<DatabaseOption[]>([]);
+  const [database, setDatabase] = useState("");
+  const [status, setStatus] = useState("Loading database inventory…");
+
+  useEffect(() => {
+    let current = true;
+    dashboardRequest<{connections: DatabaseOption[]}>("/api/manage?view=inventory").then(data => {
+      if (!current) return;
+      setConnections(data.connections);
+      if (data.connections.length === 1) setDatabase(data.connections[0].id);
+      setStatus(data.connections.length ? "" : "No databases configured.");
+    }).catch(error => {if (current) setStatus(error.message);});
+    return () => {current = false;};
+  }, []);
+
+  return <main className="mx-auto max-w-6xl space-y-6 p-6 md:p-10">
+    <header className="space-y-4">
+      <h1 className="text-3xl font-bold">Backup Center</h1>
+      {connections.length > 0 && <div className="grid max-w-xl gap-1 font-medium">
+        <label htmlFor="database-choice">Database</label>
+        <select id="database-choice" className={field + " w-full min-w-0"} value={database} onChange={event => setDatabase(event.target.value)}>
+          <option value="" disabled>Select a database</option>
+          {connections.map(item => <option key={item.id} value={item.id}>{item.name} · {item.type}</option>)}
+        </select>
+      </div>}
+      {status && <p role="status">{status}</p>}
+    </header>
+    {database && <div key={database} className="space-y-6">
+      <Management database={database}/>
+      <Schedules database={database}/>
+      <BackupExecution database={database}/>
+      <Recovery database={database}/>
+    </div>}
+  </main>;
 }

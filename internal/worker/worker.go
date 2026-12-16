@@ -1,74 +1,220 @@
 package worker
 
-import(
- "context"
- "crypto/subtle"
- "crypto/sha256"
- "encoding/hex"
- "encoding/json"
- "errors"
- "net/http"
- "os"
- "path/filepath"
- "regexp"
- "sync"
- "time"
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 )
-type Record struct{
- ID string
- Status string
- Started time.Time
- Finished time.Time
+
+type Record struct {
+	ID          string
+	Status      string
+	Started     time.Time
+	Finished    time.Time
+	UploadState string `json:",omitempty"`
 }
-type Worker struct{
- token string
- dir string
- run func(context.Context,string)error
- mu sync.Mutex
+type backupRunner func(context.Context, string, func() error) error
+
+type Worker struct {
+	token    string
+	dir      string
+	run      backupRunner
+	mu       sync.Mutex
+	delivery atomic.Pointer[Record]
 }
-var idPattern=regexp.MustCompile("^[a-zA-Z0-9_-]{1,100}$")
-func New(token,dir string,run func(context.Context,string)error)(*Worker,error){
- if len(token)<32 || dir=="" || run==nil{return nil,errors.New("token, state directory and runner required")}
- if e:=os.MkdirAll(dir,0700);e!=nil{return nil,e}
- return &Worker{token:token,dir:dir,run:run},nil
+
+const (
+	executionTimeout = 30 * time.Minute
+	uploadPending    = "pending"
+	uploadStarted    = "started"
+)
+
+var idPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{1,100}$")
+var deliveryIDPattern = regexp.MustCompile("^smq-[a-f0-9]{64}$")
+
+func New(token, dir string, run backupRunner) (*Worker, error) {
+	if len(token) < 32 || dir == "" || run == nil {
+		return nil, errors.New("token, state directory and runner required")
+	}
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return nil, e
+	}
+	return &Worker{token: token, dir: dir, run: run}, nil
 }
-func(w *Worker)ServeHTTP(rw http.ResponseWriter,r *http.Request){
- if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")),[]byte("Bearer "+w.token))!=1{http.Error(rw,"unauthorized",401);return}
- if r.URL.Path!="/backup"{http.NotFound(rw,r);return}
- id:=r.Header.Get("Idempotency-Key")
- if delivery:=r.Header.Get("X-SendMQ-Delivery-Id");delivery!="" && r.Method==http.MethodPost{
- if len(delivery)>255 || id!=""{http.Error(rw,"ambiguous delivery identity",400);return}
- sum:=sha256.Sum256([]byte(delivery));id="smq-"+hex.EncodeToString(sum[:])
- }
- if !idPattern.MatchString(id){http.Error(rw,"invalid idempotency key",400);return}
- path:=filepath.Join(w.dir,id+".json")
- rw.Header().Set("Content-Type","application/json")
- if r.Method==http.MethodGet{
-  b,e:=os.ReadFile(path);if e!=nil{http.Error(rw,"record unavailable",404);return};rw.Write(b);return
- }
- if r.Method!=http.MethodPost{http.Error(rw,"method not allowed",405);return}
- if !w.mu.TryLock(){rw.Header().Set("Retry-After","30");http.Error(rw,"worker busy",503);return}
- defer w.mu.Unlock()
- if b,e:=os.ReadFile(path);e==nil{
-  var old Record
-  if json.Unmarshal(b,&old)!=nil || old.Status!="succeeded"{http.Error(rw,"previous execution unresolved or failed; reconcile before new key",409);return}
-  rw.Write(b);return
- }else if !os.IsNotExist(e){http.Error(rw,"state unavailable",500);return}
- rec:=Record{ID:id,Status:"running",Started:time.Now().UTC()}
- f,e:=os.OpenFile(path,os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600)
- if e!=nil{http.Error(rw,"cannot reserve execution",503);return}
- e=json.NewEncoder(f).Encode(rec)
- if e==nil{e=f.Sync()};ce:=f.Close()
- if e!=nil || ce!=nil{http.Error(rw,"state write failed",500);return}
- ctx,cancel:=context.WithTimeout(r.Context(),30*time.Minute);defer cancel()
- rec.Status="succeeded"
- if e=w.run(ctx,id);e!=nil{rec.Status="failed"}
- rec.Finished=time.Now().UTC()
- tmp,e:=os.CreateTemp(w.dir,".record-*")
- if e!=nil{http.Error(rw,"state write failed",500);return}
- defer os.Remove(tmp.Name())
- e=json.NewEncoder(tmp).Encode(rec);if e==nil{e=tmp.Sync()};ce=tmp.Close()
- if e!=nil || ce!=nil || os.Rename(tmp.Name(),path)!=nil{http.Error(rw,"state write failed",500);return}
- if rec.Status!="succeeded"{rw.WriteHeader(500)}
- json.NewEncoder(rw).Encode(rec)
+func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+w.token)) != 1 {
+		http.Error(rw, "unauthorized", 401)
+		return
+	}
+	if r.URL.Path != "/backup" {
+		http.NotFound(rw, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		http.Error(rw, "method not allowed", 405)
+		return
+	}
+	keys := r.Header.Values("Idempotency-Key")
+	deliveries := r.Header.Values("X-SendMQ-Delivery-Id")
+	if len(keys) > 1 || len(deliveries) > 1 || (len(deliveries) > 0 && (len(keys) > 0 || r.Method != http.MethodPost || deliveries[0] == "")) {
+		http.Error(rw, "ambiguous delivery identity", 400)
+		return
+	}
+	id := r.Header.Get("Idempotency-Key")
+	if delivery := r.Header.Get("X-SendMQ-Delivery-Id"); delivery != "" && r.Method == http.MethodPost {
+		if len(delivery) > 255 || strings.ContainsAny(delivery, ", 	") {
+			http.Error(rw, "ambiguous delivery identity", 400)
+			return
+		}
+		sum := sha256.Sum256([]byte(delivery))
+		id = "smq-" + hex.EncodeToString(sum[:])
+	}
+	if r.Method == http.MethodPost && len(deliveries) == 0 && deliveryIDPattern.MatchString(id) {
+		http.Error(rw, "reserved execution ID", 400)
+		return
+	}
+	if !idPattern.MatchString(id) {
+		http.Error(rw, "invalid idempotency key", 400)
+		return
+	}
+	path := filepath.Join(w.dir, id+".json")
+	rw.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodGet {
+		b, e := os.ReadFile(path)
+		if e != nil {
+			http.Error(rw, "record unavailable", 404)
+			return
+		}
+		rw.Write(b)
+		return
+	}
+	if len(deliveries) > 0 {
+		if running := w.delivery.Load(); running != nil && running.ID == id {
+			rw.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(rw).Encode(running)
+			return
+		}
+	}
+	if !w.mu.TryLock() {
+		rw.Header().Set("Retry-After", "30")
+		http.Error(rw, "worker busy", 503)
+		return
+	}
+	background := false
+	defer func() {
+		if !background {
+			w.mu.Unlock()
+		}
+	}()
+	if b, e := os.ReadFile(path); e == nil {
+		var old Record
+		if json.Unmarshal(b, &old) != nil || old.ID != id || old.Status != "succeeded" {
+			http.Error(rw, "previous execution unresolved or failed; reconcile before new key", 409)
+			return
+		}
+		rw.Write(b)
+		return
+	} else if !os.IsNotExist(e) {
+		http.Error(rw, "state unavailable", 500)
+		return
+	}
+	rec := Record{ID: id, Status: "running", Started: time.Now().UTC()}
+	if len(deliveries) > 0 {
+		rec.UploadState = uploadPending
+	}
+	if err := saveRecord(w.dir, path, rec, true); err != nil {
+		http.Error(rw, "cannot persist execution reservation", 503)
+		return
+	}
+	if len(deliveries) > 0 {
+		// An accepted delivery owns the worker slot even if the HTTP client disconnects.
+		copy := rec
+		w.delivery.Store(&copy)
+		background = true
+		go func() {
+			defer w.mu.Unlock()
+			defer w.delivery.Store(nil)
+			if _, err := w.finish(context.Background(), rec, path, w.run); err != nil {
+				slog.Error("Could not persist backup result", "execution", rec.ID)
+			}
+		}()
+		rw.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(rw).Encode(rec)
+		return
+	}
+	rec, err := w.finish(r.Context(), rec, path, w.run)
+	if err != nil {
+		http.Error(rw, "state write failed", 500)
+		return
+	}
+	if rec.Status != "succeeded" {
+		rw.WriteHeader(500)
+	}
+	_ = json.NewEncoder(rw).Encode(rec)
+}
+
+func (w *Worker) finish(ctx context.Context, rec Record, path string, run backupRunner) (Record, error) {
+	ctx, cancel := context.WithTimeout(ctx, executionTimeout)
+	defer cancel()
+	beforeUpload := func() error {
+		if rec.UploadState != uploadPending {
+			return nil
+		}
+		rec.UploadState = uploadStarted
+		return saveRecord(w.dir, path, rec, false)
+	}
+	if err := run(ctx, rec.ID, beforeUpload); err != nil {
+		rec.Status = "failed"
+		slog.Error("Backup execution failed", "event", "backup_failed", "execution", rec.ID)
+	} else {
+		rec.Status = "succeeded"
+	}
+	rec.Finished = time.Now().UTC()
+	return rec, saveRecord(w.dir, path, rec, false)
+}
+
+func saveRecord(dir, path string, rec Record, create bool) error {
+	tmp, err := os.CreateTemp(dir, ".record-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	err = json.NewEncoder(tmp).Encode(rec)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	closeErr := tmp.Close()
+	if err = errors.Join(err, closeErr); err != nil {
+		return err
+	}
+	if create {
+		err = os.Link(tmp.Name(), path)
+	} else {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		return err
+	}
+	return syncStateDir(dir)
+}
+
+func syncStateDir(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }

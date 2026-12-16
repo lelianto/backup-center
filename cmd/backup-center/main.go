@@ -8,6 +8,7 @@ import (
  "io"
  "os"
  "os/signal"
+ "net"
  "net/http"
  "time"
  "github.com/lelianto/backup-center/internal/worker"
@@ -79,15 +80,54 @@ func runRecovery(mode string)error{
  return json.NewEncoder(os.Stdout).Encode(r)
 }
 
-func serve()error{
- source:=os.Getenv("BACKUP_SOURCE");if source!="postgres" && source!="supabase" && source!="mongo"{return fmt.Errorf("invalid BACKUP_SOURCE")}
- w,err:=worker.New(os.Getenv("BACKUP_WORKER_TOKEN"),os.Getenv("BACKUP_STATE_DIR"),func(ctx context.Context,id string)error{
- _,e:=remote.Run(ctx,databaseSource(os.Getenv("BACKUP_SOURCE")),os.Getenv("BACKUP_AGE_RECIPIENT"),os.Getenv("BACKUP_REMOTE"),id+".age")
- return e
- })
- if err!=nil{return err}
- srv:=&http.Server{Addr:"127.0.0.1:8080",Handler:w,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:31*time.Minute,IdleTimeout:30*time.Second}
- return srv.ListenAndServe()
+func serve() error {
+	source := os.Getenv("BACKUP_SOURCE")
+	if source != "postgres" && source != "supabase" && source != "mongo" {
+		return fmt.Errorf("invalid BACKUP_SOURCE")
+	}
+	stateDir := os.Getenv("BACKUP_STATE_DIR")
+	lock, err := worker.LockStateDirectory(stateDir)
+	if err != nil {
+		return fmt.Errorf("cannot acquire worker state lock: %w", err)
+	}
+	defer lock.Close()
+	catalog := remote.Catalog{Destination: os.Getenv("BACKUP_REMOTE")}
+	w, err := worker.New(os.Getenv("BACKUP_WORKER_TOKEN"), stateDir, func(ctx context.Context, id string, beforeUpload func() error) error {
+		_, e := remote.RunWithUploadCheck(ctx, databaseSource(os.Getenv("BACKUP_SOURCE")), os.Getenv("BACKUP_AGE_RECIPIENT"), os.Getenv("BACKUP_REMOTE"), id+".age", beforeUpload)
+		return e
+	})
+	if err != nil {
+		return err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/backup", w)
+	if token := os.Getenv("BACKUP_MANAGEMENT_TOKEN"); token != "" {
+		if len(token) < 32 || token == os.Getenv("BACKUP_WORKER_TOKEN") {
+			return fmt.Errorf("independent BACKUP_MANAGEMENT_TOKEN required")
+		}
+		mux.Handle("/manage/", w.Management(token, catalog))
+	}
+	addr := os.Getenv("BACKUP_LISTEN_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 31 * time.Minute, IdleTimeout: 30 * time.Second}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	done, err := w.StartRecovery(ctx, catalog.Reconcile)
+	if err != nil {
+		stop()
+		return err
+	}
+	defer func() {
+		stop()
+		<-done
+	}()
+	return srv.Serve(listener)
 }
 
 func databaseSource(mode string)backup.Source{

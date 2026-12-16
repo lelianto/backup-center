@@ -1,4 +1,7 @@
-# Dashboard (initial vertical slice)
-Requires Node 22, npm install in web, then npm run dev. Generate a lockfile before reproducible deployment. Uses Tailwind and locally authored shadcn-style Card, not the full shadcn component registry.
-Set DASHBOARD_PASSWORD to a random ASCII secret of at least 32 characters, DASHBOARD_ORIGIN to the exact HTTPS origin, and BACKUP_WORKER_TOKEN to the worker token. Use HTTPS reverse proxy and restrict network access. Dashboard Basic auth is single-admin only. Worker must run on the same host/loopback.
-Run/check backup by execution ID works through server-side proxy. Database inventory, storage usage, scheduling management, history listing, restore and retention management are not wired yet; UI explicitly shows limitations. No secrets or destructive actions exposed.
+# Dashboard
+
+Use Node 22.13 or later. From `web`, run `npm install` and `npm run dev`. Set `DASHBOARD_PASSWORD` to a random ASCII secret of at least 32 characters and `DASHBOARD_ORIGIN` to the exact HTTPS origin in deployment. Use HTTPS and restrict access to the dashboard. Sign in with the username `admin`.
+
+Use the database picker to select the worker. The dashboard shows its execution history and storage quota, manages its SendMQ schedules and retention policy, and verifies backup recovery points. Select a schedule to edit, pause, run a trial, resume after confirming the trial backup succeeded, or delete it. Refresh schedules to update synchronization and trial status.
+
+After recovery verification, download the signed manifest for the offline CLI. See the [management API](management.md) and [database isolation configuration](isolation.md).

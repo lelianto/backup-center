@@ -1,0 +1,86 @@
+import {readdir, readFile} from "node:fs/promises";
+import {join} from "node:path";
+import {Database, RequestError} from "./databases";
+import {workerManagement} from "./management-http";
+import {store} from "./store";
+
+export type Policy = {days: number; minKeep: number; configured: boolean};
+type Execution = {ID: string; Status: string; Started: string; Finished: string};
+
+function stateDir(db: Database) {
+  if (!db.stateDir) throw new RequestError(503, "State directory not configured");
+  return db.stateDir;
+}
+
+export function policy(db: Database): Policy {
+  const sqlite = store(stateDir(db));
+  try {
+    const row = sqlite.prepare("SELECT value FROM settings WHERE key='retention'").get();
+    return row ? JSON.parse(String(row.value)) : {days: 30, minKeep: 2, configured: false};
+  } finally {
+    sqlite.close();
+  }
+}
+
+export function savePolicy(db: Database, days: unknown, minKeep: unknown) {
+  if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > 3650 ||
+      typeof minKeep !== "number" || !Number.isInteger(minKeep) || minKeep < 2 || minKeep > 1000) {
+    throw new RequestError(400, "Invalid policy");
+  }
+  const sqlite = store(stateDir(db));
+  try {
+    sqlite.prepare("INSERT INTO settings(key,value) VALUES('retention',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .run(JSON.stringify({days, minKeep, configured: true}));
+  } finally {
+    sqlite.close();
+  }
+}
+
+async function records(db: Database): Promise<Execution[]> {
+  if (!db.legacy || db.managementToken) {
+    const response = await workerManagement(db, "history");
+    if (!response.ok) throw Error("Worker history unavailable");
+    return response.json();
+  }
+
+  const dir = stateDir(db);
+  const result: Execution[] = [];
+  for (const name of await readdir(dir)) {
+    if (!/^[A-Za-z0-9_-]{1,100}\.json$/.test(name)) continue;
+    try {
+      const data = JSON.parse(await readFile(join(dir, name), "utf8"));
+      if (data.ID === name.slice(0, -5)) result.push(data);
+    } catch {
+      // The worker may still be writing its initial record.
+    }
+  }
+  return result;
+}
+
+export async function history(db: Database, page: number) {
+  const items = await records(db);
+  const sqlite = store(stateDir(db));
+  try {
+    sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      const up = sqlite.prepare(`INSERT INTO executions(id,status,started,finished) VALUES(?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET status=excluded.status,started=excluded.started,finished=excluded.finished
+        WHERE executions.status='running'`);
+      for (const r of items) {
+        if (typeof r.ID === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(r.ID) &&
+            ["running", "failed", "succeeded"].includes(r.Status) &&
+            typeof r.Started === "string" && typeof r.Finished === "string") up.run(r.ID, r.Status, r.Started, r.Finished);
+      }
+      const itemsPage = sqlite.prepare(`SELECT id AS ID,status AS Status,started AS Started,finished AS Finished
+        FROM executions ORDER BY julianday(started) DESC,id LIMIT 20 OFFSET ?`).all((page - 1) * 20);
+      const count = sqlite.prepare("SELECT count(*) AS total FROM executions").get();
+      sqlite.exec("COMMIT");
+      return {items: itemsPage, total: Number(count?.total), page};
+    } catch (error) {
+      sqlite.exec("ROLLBACK");
+      throw error;
+    }
+  } finally {
+    sqlite.close();
+  }
+}
