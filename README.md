@@ -1,8 +1,8 @@
-<h1>
+<h1 align="center">
   <img src="./assets/brand/dbraft-readme.png" alt="DBRaft" width="412" height="128">
 </h1>
 
-**Back up on your terms.**
+<p align="center"><strong>Back up on your terms.</strong></p>
 
 DBRaft is an open-source CLI for running database backups on your own infrastructure. Run an export and save the backup to a local directory you choose.
 
