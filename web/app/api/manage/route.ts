@@ -1,3 +1,4 @@
+import {dbraftEnv} from "../../../lib/env";
 import {NextRequest} from "next/server";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
@@ -34,7 +35,7 @@ export async function GET(req: NextRequest) {
           if (!response.ok) throw Error("Storage unavailable");
           return json(await response.json());
         }
-        const remote = process.env.BACKUP_REMOTE;
+        const remote = dbraftEnv("REMOTE");
         if (!remote || !/^[A-Za-z0-9_-]+:[A-Za-z0-9_/-]*$/.test(remote)) throw Error("Remote not configured");
         const {stdout} = await promisify(execFile)("rclone", ["about", remote.split(":")[0] + ":", "--json"], {timeout: 15000, maxBuffer: 65536});
         const {total, used, free} = JSON.parse(stdout);

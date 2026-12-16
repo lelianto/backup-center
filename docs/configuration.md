@@ -1,0 +1,19 @@
+# Configure DBRaft
+
+DBRaft uses command flags and environment variables. Store credentials in private files or your deployment's secret manager.
+
+| Task | Settings |
+| --- | --- |
+| [PostgreSQL or Supabase](postgresql.md) | `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSFILE`, `PGSSLROOTCERT` |
+| [MongoDB](mongodb.md) | `DBRAFT_MONGO_CONFIG` points to a private MongoDB Database Tools YAML file |
+| [Encrypted remote backups](remote.md) | `DBRAFT_REMOTE`, `DBRAFT_AGE_RECIPIENT`, `DBRAFT_MANIFEST_KEY_FILE`, and rclone's configuration |
+| [Worker](worker.md) | `DBRAFT_SOURCE`, `DBRAFT_STATE_DIR`, `DBRAFT_WORKER_TOKEN`, optional `DBRAFT_MANAGEMENT_TOKEN` and `DBRAFT_LISTEN_ADDR` |
+| [Dashboard](dashboard.md) | `DBRAFT_DASHBOARD_PASSWORD`, `DBRAFT_DASHBOARD_ORIGIN`, and the [database registry settings](isolation.md) |
+
+## Existing deployments
+
+The source tree still builds `./cmd/backup-center` for scripts that expect the old executable name. The new and legacy entry points use the same CLI, flags, and JSON fields.
+
+Existing `BACKUP_*` variables are accepted as aliases for their `DBRAFT_*` counterparts. `DASHBOARD_PASSWORD` and `DASHBOARD_ORIGIN` are aliases for `DBRAFT_DASHBOARD_PASSWORD` and `DBRAFT_DASHBOARD_ORIGIN`. DBRaft uses the canonical value when it is set, even if it is empty. Keep native `PG*`, `RCLONE_*`, and SendMQ variables as configured.
+
+Keep the original worker state directory, age identity, manifest key, and rclone remote name and folder when upgrading. Signed manifests reference the original archive path.

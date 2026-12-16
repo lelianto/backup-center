@@ -1,6 +1,3 @@
-# Phase 1
-Local import CLI and source abstraction. Requires Go 1.23+ and a filesystem supporting hard links.
-Use synthetic data only: local exports are not encrypted yet.
-Run: go run ./cmd/backup-center import -input sample.txt -output sample.backup
-Run tests: go test ./...
-Next: pg_dump adapter, cancellation and empty-output tests, encryption before remote upload, restore validation. SHA-256 here is a digest, not proof of successful restoration.
+# Local backup notes
+
+The first development phase established local file export. See the [installation guide](installation.md) and [CLI reference](cli-reference.md) for the current workflow. A successful export and file digest are useful checks. Test recovery with the native restore tool before relying on a backup.
