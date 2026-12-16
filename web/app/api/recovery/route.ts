@@ -10,7 +10,9 @@ export async function GET(req: NextRequest) {
     const db = databaseFor(req.nextUrl.searchParams.get("database"));
     const response = await workerManagement(db, "recovery");
     if (!response.ok) throw Error("Recovery inventory unavailable");
-    return json(await response.json());
+    const {items} = await response.json();
+    if (!(Array.isArray(items) && items.every(id => typeof id === "string"))) throw Error("Invalid recovery inventory");
+    return json({items});
   } catch (error) {
     return failure(error, "Recovery inventory unavailable");
   }

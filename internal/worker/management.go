@@ -24,6 +24,11 @@ type Catalog interface {
 	Quota(context.Context) (any, error)
 }
 
+type retentionCatalog interface {
+	Catalog
+	Delete(context.Context, string) error
+}
+
 // Management serves private control-plane requests with an independent credential.
 func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 	expensive := make(chan struct{}, 1)
@@ -41,22 +46,39 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 		var data any
 		var err error
 		switch {
+		case r.Method == "POST" && r.URL.Path == "/manage/drain":
+			if !w.mu.TryLock() {
+				managementJSON(rw, http.StatusConflict, map[string]string{"error": "Backup is running"})
+				return
+			}
+			w.drained.Store(true)
+			w.mu.Unlock()
+			data = map[string]bool{"drained": true}
 		case r.Method == "GET" && r.URL.Path == "/manage/history":
 			data, err = w.records(ctx)
 		case r.Method == "GET" && r.URL.Path == "/manage/alerts":
 			var records []Record
 			records, err = w.records(ctx)
 			data = map[string]any{"items": backupAlerts(records, time.Now())}
+		case r.Method == "GET" && r.URL.Path == "/manage/backup-freshness":
+			w.serveBackupFreshness(ctx, rw, query.Get("maxAgeSeconds"))
+			return
 		case r.Method == "GET" && r.URL.Path == "/manage/storage":
 			quotaCtx, stop := context.WithTimeout(ctx, 15*time.Second)
 			defer stop()
-			data, err = catalog.Quota(quotaCtx)
+			if describer, ok := catalog.(interface {
+				StorageDestination(context.Context) (any, error)
+			}); ok && query.Get("view") == "destination" {
+				data, err = describer.StorageDestination(quotaCtx)
+			} else {
+				data, err = catalog.Quota(quotaCtx)
+			}
 		case r.Method == "GET" && r.URL.Path == "/manage/recovery":
 			var ids []string
 			ids, err = catalog.List(ctx)
 			slices.Sort(ids)
 			data = map[string]any{"items": ids}
-		case r.Method == "POST" && (r.URL.Path == "/manage/recovery" || r.URL.Path == "/manage/retention"):
+		case r.Method == "POST" && (r.URL.Path == "/manage/recovery" || r.URL.Path == "/manage/retention" || r.URL.Path == "/manage/retention/delete"):
 			select {
 			case expensive <- struct{}{}:
 				defer func() { <-expensive }()
@@ -84,6 +106,10 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 					managementJSON(rw, http.StatusBadRequest, map[string]string{"error": "Invalid policy"})
 					return
 				}
+				if r.URL.Path == "/manage/retention/delete" {
+					w.applyRetention(ctx, rw, r, catalog, days, minKeep)
+					return
+				}
 				data, err = dryRun(ctx, catalog, days, minKeep)
 			}
 		default:
@@ -96,6 +122,37 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 		}
 		managementJSON(rw, http.StatusOK, data)
 	})
+}
+
+func (w *Worker) serveBackupFreshness(ctx context.Context, rw http.ResponseWriter, maxAgeSeconds string) {
+	seconds, err := strconv.Atoi(maxAgeSeconds)
+	if err != nil || seconds < 1 || seconds > 365*24*60*60 {
+		managementJSON(rw, http.StatusBadRequest, map[string]string{"error": "Invalid maxAgeSeconds"})
+		return
+	}
+	records, err := w.records(ctx)
+	if err != nil || ctx.Err() != nil {
+		managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Management data unavailable"})
+		return
+	}
+	now := time.Now()
+	var latest Record
+	for _, record := range records {
+		if record.Status == "succeeded" && deliveryIDPattern.MatchString(record.ID) &&
+			!record.Finished.Before(record.Started) && !record.Finished.After(now) &&
+			record.Started.After(latest.Started) {
+			latest = record
+		}
+	}
+	if latest.ID == "" {
+		managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"status": "missing"})
+		return
+	}
+	status, code := "fresh", http.StatusOK
+	if now.Sub(latest.Started) > time.Duration(seconds)*time.Second {
+		status, code = "stale", http.StatusServiceUnavailable
+	}
+	managementJSON(rw, code, map[string]any{"status": status, "id": latest.ID, "started": latest.Started, "finished": latest.Finished})
 }
 
 func managementJSON(w http.ResponseWriter, status int, value any) {
@@ -130,17 +187,24 @@ func (w *Worker) records(ctx context.Context) ([]Record, error) {
 	return records, nil
 }
 
-func dryRun(ctx context.Context, catalog Catalog, days, minKeep int) (any, error) {
+type retentionPreview struct {
+	Candidates    []string `json:"candidates"`
+	Unverified    []string `json:"unverified"`
+	VerifiedCount int      `json:"verifiedCount"`
+	DryRun        bool     `json:"dryRun"`
+}
+
+func dryRun(ctx context.Context, catalog Catalog, days, minKeep int) (retentionPreview, error) {
 	ids, err := catalog.List(ctx)
 	if err != nil {
-		return nil, err
+		return retentionPreview{}, err
 	}
 	slices.Sort(ids)
 	entries := make([]retention.Entry, 0, len(ids))
 	unverified := make([]string, 0)
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return retentionPreview{}, err
 		}
 		manifest, err := catalog.Verify(ctx, id)
 		if errors.Is(err, remote.ErrUnverified) {
@@ -148,7 +212,7 @@ func dryRun(ctx context.Context, catalog Catalog, days, minKeep int) (any, error
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return retentionPreview{}, err
 		}
 		entries = append(entries, retention.Entry{Path: id, Created: manifest.VerifiedAt, Verified: true})
 	}
@@ -156,7 +220,58 @@ func dryRun(ctx context.Context, catalog Catalog, days, minKeep int) (any, error
 	if candidates == nil {
 		candidates = []string{}
 	}
-	return map[string]any{"candidates": candidates, "unverified": unverified, "verifiedCount": len(entries), "dryRun": true}, ctx.Err()
+	return retentionPreview{candidates, unverified, len(entries), true}, ctx.Err()
+}
+
+func (w *Worker) applyRetention(ctx context.Context, rw http.ResponseWriter, r *http.Request, catalog Catalog, days, minKeep int) {
+	var input struct {
+		Confirm string
+		IDs     []string
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 16_384))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&input); err != nil || input.Confirm != "DELETE" || len(input.IDs) < 1 || len(input.IDs) > 100 {
+		managementJSON(rw, http.StatusBadRequest, map[string]string{"error": "Explicit deletion confirmation and backup IDs required"})
+		return
+	}
+	seen := make(map[string]bool, len(input.IDs))
+	for _, id := range input.IDs {
+		if seen[id] || !idPattern.MatchString(id) {
+			managementJSON(rw, http.StatusBadRequest, map[string]string{"error": "Invalid deletion selection"})
+			return
+		}
+		seen[id] = true
+	}
+	deleter, ok := catalog.(retentionCatalog)
+	if !ok || !w.mu.TryLock() {
+		managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Retention deletion unavailable while the worker is busy"})
+		return
+	}
+	defer w.mu.Unlock()
+	if w.drained.Load() {
+		managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Worker configuration changing"})
+		return
+	}
+	preview, err := dryRun(ctx, catalog, days, minKeep)
+	if err != nil {
+		managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Retention verification unavailable"})
+		return
+	}
+	for _, id := range input.IDs {
+		if !slices.Contains(preview.Candidates, id) {
+			managementJSON(rw, http.StatusConflict, map[string]string{"error": "A selected backup is no longer eligible for deletion"})
+			return
+		}
+	}
+	deleted := make([]string, 0, len(input.IDs))
+	for _, id := range input.IDs {
+		if err := deleter.Delete(ctx, id); err != nil {
+			managementJSON(rw, http.StatusServiceUnavailable, map[string]any{"error": "Remote deletion stopped. Refresh the inventory before retrying.", "deleted": deleted, "unresolved": id})
+			return
+		}
+		deleted = append(deleted, id)
+	}
+	managementJSON(rw, http.StatusOK, map[string]any{"deleted": deleted})
 }
 
 type backupAlert struct {
@@ -168,10 +283,14 @@ type backupAlert struct {
 func backupAlerts(records []Record, now time.Time) []backupAlert {
 	items := make([]backupAlert, 0)
 	for _, record := range records {
+		deadline := record.Started.Add(executionTimeout)
+		if record.Deadline != nil {
+			deadline = *record.Deadline
+		}
 		switch {
 		case record.Status == "failed" && record.Finished.After(now.Add(-24*time.Hour)):
 			items = append(items, backupAlert{record.ID, "failed", record.Finished})
-		case record.Status == "running" && !record.Started.Add(executionTimeout).After(now):
+		case record.Status == "running" && !deadline.After(now):
 			items = append(items, backupAlert{record.ID, "stalled", record.Started})
 		}
 	}

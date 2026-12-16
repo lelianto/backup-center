@@ -1,86 +1,248 @@
 "use client";
 
-import {useEffect, useState} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 import Image from "next/image";
-import {Card} from "../components/ui/card";
+import {ArchiveRestore, CalendarClock, Database, LayoutGrid, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plug, Plus, ShieldCheck, Sun} from "lucide-react";
+import {toast, Toaster} from "sonner";
 import {Management} from "../components/management";
 import {Recovery} from "../components/recovery";
 import {Schedules} from "../components/schedules";
+import {Connections} from "../components/connections";
+import {DashboardEmptyState} from "../components/dashboard-empty-state";
+import {Card} from "../components/ui/card";
+import {Modal, Picker} from "../components/ui/controls";
 import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
 type DatabaseOption = {id: string; name: string; type: string};
 
-function BackupExecution({database}: {database: string}) {
-  const [id, setID] = useState("");
-  const [result, setResult] = useState("");
-  const [busy, setBusy] = useState(false);
+const views = {
+  overview: {label: "Overview", title: "Backup overview", description: "Review backup activity, storage usage, and worker alerts.", icon: LayoutGrid},
+  connections: {label: "Connections", title: "Database connections", description: "See which databases are supported and where each connection backs up.", icon: Plug},
+  schedules: {label: "Schedules", title: "Backup schedules", description: "Manage and test automated backups through SendMQ.", icon: CalendarClock},
+  recovery: {label: "Recovery", title: "Recovery", description: "Verify encrypted backups and prepare them for offline recovery.", icon: ArchiveRestore},
+  retention: {label: "Retention", title: "Retention policy", description: "Set how many verified backups to keep and preview the effect of your policy.", icon: ShieldCheck},
+} as const;
+type View = keyof typeof views;
+const viewNames = Object.keys(views) as View[];
+const themes = [
+  {value: "system", label: "System"},
+  {value: "light", label: "Light"},
+  {value: "dark", label: "Dark"},
+] as const;
+type Theme = (typeof themes)[number]["value"];
 
-  async function action(method: string) {
-    setBusy(true);
+function BackupExecution({database, open, onOpenChange, onRun}: {
+  database: string; open: boolean; onOpenChange: (open: boolean) => void; onRun: () => void;
+}) {
+  const [id, setID] = useState("");
+  const [timeout, setTimeoutSeconds] = useState("");
+  const [result, setResult] = useState<{text: string; failed: boolean; completed?: boolean}>();
+  const [busy, setBusy] = useState<"POST" | "GET">();
+  const valid = /^[a-zA-Z0-9_-]{1,100}$/.test(id);
+
+  useEffect(() => {
+    if (!open && result?.completed) {
+      setID("");
+      setResult(undefined);
+    }
+  }, [open, result]);
+
+  async function action(method: "POST" | "GET") {
+    const executionID = id || "manual-" + crypto.randomUUID();
+    setID(executionID);
+    setBusy(method);
+    setResult(undefined);
     try {
-      const response = await fetch(databaseURL("/api/backup", database, {id}), {method, headers: {"x-backup-action": "run"}});
-      setResult(await response.text());
+      const params = {id: executionID, ...(method === "POST" && timeout ? {timeoutSeconds: timeout} : {})};
+      const response = await fetch(databaseURL("/api/backup", database, params), {method, headers: {"x-backup-action": "run"}});
+      const text = await response.text();
+      let detail = text.trim();
+      try {
+        const payload = JSON.parse(text);
+        detail = payload.Status ? "Status: " + payload.Status : payload.error || detail;
+      } catch {
+        // Some worker errors are plain text.
+      }
+      setResult({
+        text: detail || (response.ok ? "Request completed." : "Request failed."),
+        failed: !response.ok,
+        completed: response.ok && method === "POST",
+      });
+      if (method === "POST") {
+        onRun();
+        if (response.ok) toast.success("Backup completed");
+        else toast.error("Backup request failed");
+      }
     } catch {
-      setResult("Request failed. Check the execution status before retrying.");
+      setResult({text: "Request interrupted. Check this execution before retrying.", failed: true});
+      toast.error("Could not reach the backup worker");
     } finally {
-      setBusy(false);
+      setBusy(undefined);
     }
   }
 
-  const valid = /^[a-zA-Z0-9_-]{1,100}$/.test(id);
-  return <Card className="space-y-3">
-    <h2 className="text-lg font-semibold">Backup execution</h2>
-    <label className="grid max-w-xl gap-1">Execution ID
-      <input className={field} disabled={busy} value={id} onChange={event => setID(event.target.value)} placeholder="project-20261214"/>
-    </label>
-    <div className="flex flex-wrap gap-2">
-      <button disabled={busy || !valid || /^smq-[a-f0-9]{64}$/.test(id)} onClick={() => action("POST")} className={primaryButton}>Run backup</button>
-      <button disabled={busy || !valid} onClick={() => action("GET")} className={secondaryButton}>Check execution</button>
-    </div>
-    <pre aria-live="polite" className="whitespace-pre-wrap break-all rounded-md bg-raft-code p-3 text-sm">
-      {busy ? "Request in progress…" : result || "Use the same execution ID when checking a backup."}
-    </pre>
-  </Card>;
+  return <Modal open={open} onOpenChange={onOpenChange} title="Run a backup"
+    description="Start an encrypted backup for the selected database or check an existing execution.">
+    <form className="space-y-4" onSubmit={event => {
+      event.preventDefault();
+      void action("POST");
+    }}>
+      <label className="grid gap-1.5">Execution ID
+        <input className={field} disabled={!!busy} value={id} onChange={event => {
+          setID(event.target.value);
+          setResult(undefined);
+        }} placeholder="Generated automatically" maxLength={100} autoComplete="off"/>
+      </label>
+      <label className="grid gap-1.5">Backup timeout in seconds (optional)
+        <input className={field} type="number" min={1} max={7200} value={timeout} onChange={event => setTimeoutSeconds(event.target.value)}
+          placeholder="1800" disabled={!!busy}/>
+      </label>
+      <div aria-live="polite">
+        {busy && <p className="notice">{busy === "POST" ? "Running encrypted backup…" : "Checking execution…"}</p>}
+        {result && <p className={result.failed ? "notice notice-error" : "notice"}>{result.text}</p>}
+      </div>
+      <div className="flex flex-wrap justify-end gap-2.5">
+        {result?.completed && <a className={secondaryButton} href="#recovery">Open Recovery</a>}
+        <button type="button" disabled={!!busy || !valid} onClick={() => void action("GET")} className={secondaryButton}>Check execution</button>
+        <button disabled={!!busy || (!!id && (!valid || /^smq-[a-f0-9]{64}$/.test(id)))} className={primaryButton}>Run backup</button>
+      </div>
+    </form>
+  </Modal>;
 }
 
 export default function Page() {
+  const [theme, setTheme] = useState<Theme>("system");
+  const [collapsed, setCollapsed] = useState(false);
   const [connections, setConnections] = useState<DatabaseOption[]>([]);
   const [database, setDatabase] = useState("");
-  const [status, setStatus] = useState("Loading database inventory…");
+  const [view, setView] = useState<View>("overview");
+  const [status, setStatus] = useState("Loading databases…");
+  const [inventoryLoaded, setInventoryLoaded] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [inventoryVersion, setInventoryVersion] = useState(0);
+  const backupButton = useRef<HTMLButtonElement>(null);
+  const selectConnection = useCallback((id: string) => {
+    setDatabase(id);
+    setInventoryVersion(version => version + 1);
+  }, []);
+
+  useEffect(() => {
+    const {theme: savedTheme, sidebar} = document.documentElement.dataset;
+    if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
+    setCollapsed(sidebar === "collapsed");
+  }, []);
+
+  function changeTheme(value: string) {
+    const choice = themes.find(option => option.value === value);
+    if (!choice) return;
+    setTheme(choice.value);
+    if (choice.value === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = choice.value;
+    try { localStorage.setItem("dbraft-theme", choice.value); } catch {}
+  }
+
+  function toggleSidebar() {
+    const next = !collapsed;
+    setCollapsed(next);
+    if (next) document.documentElement.dataset.sidebar = "collapsed";
+    else delete document.documentElement.dataset.sidebar;
+    try { localStorage.setItem("dbraft-sidebar", next ? "collapsed" : "expanded"); } catch {}
+  }
+
+  useEffect(() => {
+    function syncView() {
+      const hash = window.location.hash.slice(1);
+      if (hash === "main-content") return;
+      setView(viewNames.find(name => name === hash) ?? "overview");
+      setBackupOpen(false);
+    }
+    syncView();
+    window.addEventListener("hashchange", syncView);
+    return () => window.removeEventListener("hashchange", syncView);
+  }, []);
 
   useEffect(() => {
     let current = true;
     dashboardRequest<{connections: DatabaseOption[]}>("/api/manage?view=inventory").then(data => {
       if (!current) return;
       setConnections(data.connections);
-      if (data.connections.length === 1) setDatabase(data.connections[0].id);
-      setStatus(data.connections.length ? "" : "No databases configured.");
-    }).catch(error => {if (current) setStatus(error.message);});
+      setDatabase(previous => data.connections.some(connection => connection.id === previous) ? previous :
+        data.connections.length === 1 ? data.connections[0].id : "");
+      setStatus("");
+      setInventoryLoaded(true);
+    }).catch(error => {if (current) {setStatus(error.message); setInventoryLoaded(false);}});
     return () => {current = false;};
-  }, []);
+  }, [inventoryVersion]);
 
-  return <main className="mx-auto max-w-6xl space-y-6 p-6 md:p-10">
-    <header className="space-y-4">
-      <h1>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcSet="/brand/dbraft-logo-dark.svg" />
-          <Image alt="DBRaft" src="/brand/dbraft-logo.svg" width={206} height={64} unoptimized />
-        </picture>
-      </h1>
-      {connections.length > 0 && <div className="grid max-w-xl gap-1 font-medium">
-        <label htmlFor="database-choice">Database</label>
-        <select id="database-choice" className={field + " w-full min-w-0"} value={database} onChange={event => setDatabase(event.target.value)}>
-          <option value="" disabled>Select a database</option>
-          {connections.map(item => <option key={item.id} value={item.id}>{item.name} · {item.type}</option>)}
-        </select>
-      </div>}
-      {status && <p role="status">{status}</p>}
-    </header>
-    {database && <div key={database} className="space-y-6">
-      <Management database={database}/>
-      <Schedules database={database}/>
-      <BackupExecution database={database}/>
-      <Recovery database={database}/>
-    </div>}
-  </main>;
+  const currentView = views[view];
+  const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
+  const SidebarIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  return <div className="dashboard-shell">
+    <a className="skip-link" href="#main-content">Skip to content</a>
+    <aside id="dashboard-sidebar" className="dashboard-sidebar">
+      <a href="#overview" className="brand-link" aria-label="DBRaft overview">
+        <Image className="brand-light" alt="" src="/brand/dbraft-logo.svg" width={139} height={43} priority unoptimized/>
+        <Image className="brand-dark" alt="" src="/brand/dbraft-logo-dark.svg" width={139} height={43} priority unoptimized/>
+      </a>
+      <nav aria-label="Dashboard" className="dashboard-nav">
+        {viewNames.map(name => {
+          const {label, icon: Icon} = views[name];
+          return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={collapsed ? label : undefined}>
+            <Icon size={17} aria-hidden="true"/><span>{label}</span>
+          </a>;
+        })}
+      </nav>
+    </aside>
+
+    <div className="dashboard-body">
+      <header className="dashboard-topbar">
+        <div className="topbar-start">
+          <button type="button" className="icon-button sidebar-toggle" aria-controls="dashboard-sidebar"
+            aria-expanded={!collapsed} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={toggleSidebar}>
+            <SidebarIcon size={19} aria-hidden="true"/>
+          </button>
+          <span className="topbar-current">{currentView.label}</span>
+        </div>
+        <div className="topbar-actions">
+          {connections.length > 0 && <div className="database-picker">
+            <label htmlFor="database-choice"><Database size={16} aria-hidden="true"/><span>Database</span></label>
+            <Picker id="database-choice" value={database} onChange={setDatabase} placeholder="Select a database"
+              options={connections.map(item => ({value: item.id, label: item.name + " · " + item.type}))}/>
+          </div>}
+          <Picker value={theme} onChange={changeTheme} label="Color theme" placeholder="Color theme" options={[...themes]}
+            icon={<ThemeIcon size={16} aria-hidden="true" className="shrink-0 text-raft-muted"/>} compact/>
+        </div>
+      </header>
+      <main id="main-content" className="dashboard-main" tabIndex={-1}>
+        <header className="page-heading">
+          <div>
+            <h1>{currentView.title}</h1>
+            <p>{currentView.description}</p>
+          </div>
+          {view === "overview" && database && <button ref={backupButton} className={primaryButton} onClick={() => setBackupOpen(true)}>
+            <Plus size={17} aria-hidden="true"/>Run backup
+          </button>}
+        </header>
+        {view === "connections" && <Connections database={database} onConnect={selectConnection}/>}
+        {view !== "connections" && !database && (inventoryLoaded && connections.length === 0 ?
+          <Card><DashboardEmptyState title="Connect your first database"
+            description="Test a database connection, choose where to keep encrypted backups, and verify your first recovery point.">
+            <a className={primaryButton} href="#connections">Start setup</a>
+          </DashboardEmptyState></Card> : <p className="notice" role="status">{status || "Select a database to continue."}</p>)}
+        {view !== "connections" && database && <div key={database}>
+          {view === "overview" && <Management database={database} view="overview" historyVersion={historyVersion}/>}
+          {view === "schedules" && <Schedules database={database}/>}
+          {view === "recovery" && <Recovery database={database}/>}
+          {view === "retention" && <Management database={database} view="retention" historyVersion={0}/>}
+          <BackupExecution database={database} open={backupOpen} onOpenChange={open => {
+            setBackupOpen(open);
+            if (!open) requestAnimationFrame(() => backupButton.current?.focus());
+          }} onRun={() => setHistoryVersion(version => version + 1)}/>
+        </div>}
+      </main>
+    </div>
+    <Toaster position="bottom-right" theme={theme} closeButton toastOptions={{className: "dashboard-toast"}}/>
+  </div>;
 }

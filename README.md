@@ -4,11 +4,11 @@
 
 <p align="center"><strong>Back up on your terms.</strong></p>
 
-DBRaft is an open-source CLI for running database backups on your own infrastructure. Save a local export or send an encrypted backup to Google Drive and recover it by backup ID.
+DBRaft is an open-source database backup CLI and dashboard for your own infrastructure. Connect a database, download a local export, or send an encrypted backup to remote storage and recover it by backup ID.
 
 ## Install and run a first export
 
-From this repository, build with Go 1.23 or later on Linux or macOS. The import command below uses a synthetic file and works without a database server.
+Download [DBRaft v0.3.0](https://github.com/lelianto/dbraft/releases/tag/v0.3.0) for Linux or macOS and verify it using `SHA256SUMS.txt`, or build from this repository with Go 1.23 or later. The import command below uses a synthetic file and works without a database server.
 
 ```sh
 go build -o dbraft ./cmd/dbraft
@@ -22,18 +22,66 @@ The command prints the path, size, and SHA-256 of the new file as JSON. Pick a n
 ## Why DBRaft?
 
 - **Own your backups.** Run the export on infrastructure you control and choose where to write the file.
-- **Choose your storage.** Start with a local directory. Use the optional encrypted rclone workflow for Google Drive.
-- **Run it anywhere.** Use the CLI on a compatible Linux or macOS machine with your database client tools. A scheduler and dashboard are optional.
+- **Choose your storage.** Download a local export or send age-encrypted backups to Google Drive, S3-compatible storage, or a configured rclone remote.
+- **Run it anywhere.** Use the CLI on a compatible Linux or macOS machine with your database client tools. The dashboard can manage connections, scheduled backups, and recovery.
 
 ## Supported databases
 
 | Source | Local command | Restore tool |
 | --- | --- | --- |
 | [PostgreSQL](docs/postgresql.md) | `dbraft postgres -output backups/postgres.dump` | `pg_restore` for the custom-format logical archive |
+| [Neon PostgreSQL](docs/postgresql.md) | `dbraft postgres -output backups/neon.dump` | `pg_restore` over a direct PostgreSQL connection |
 | [Supabase PostgreSQL](docs/postgresql.md) | `dbraft supabase -output backups/supabase.dump` | `pg_restore` for the accessible PostgreSQL objects in the archive |
 | [MongoDB](docs/mongodb.md) | `dbraft mongo -output backups/mongo.archive.gz` | `mongorestore --gzip` for the compressed archive |
 
 Recover each archive with a compatible database engine. Moving data between MongoDB and PostgreSQL requires a separate migration. MySQL and other engines currently require their own backup and restore tooling.
+
+## Run the dashboard locally
+
+Install Node 22.13 or later and the backup tools for the databases you want to connect. From the repository root, build the worker and create private dashboard state. Use the same managed key on later runs to read saved connections.
+
+```sh
+go build -o dbraft ./cmd/dbraft
+export DBRAFT_LOCAL_BINARY="$(pwd)/dbraft"
+export DBRAFT_MANAGEMENT_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dbraft"
+export DBRAFT_MANAGED_KEY_FILE="$DBRAFT_MANAGEMENT_STATE_DIR/managed.key"
+export DBRAFT_DASHBOARD_ORIGIN='http://127.0.0.1:3000'
+umask 077
+mkdir -p "$DBRAFT_MANAGEMENT_STATE_DIR"
+test -s "$DBRAFT_MANAGED_KEY_FILE" || (set -C; openssl rand -out "$DBRAFT_MANAGED_KEY_FILE" 32)
+test -s "$DBRAFT_MANAGEMENT_STATE_DIR/dashboard-password" || (set -C; openssl rand -hex 32 > "$DBRAFT_MANAGEMENT_STATE_DIR/dashboard-password")
+export DBRAFT_DASHBOARD_PASSWORD="$(cat "$DBRAFT_MANAGEMENT_STATE_DIR/dashboard-password")"
+cd web
+npm ci
+npm run build
+npm run start -- --hostname 127.0.0.1 --port 3000
+```
+
+Open [the local Connections page](http://127.0.0.1:3000/#connections) and sign in as `admin` with the password in the private state directory. Use HTTPS and restrict access in deployments. [Step-by-step database and Google Drive onboarding (Bahasa Indonesia)](docs/dashboard-onboarding.md) · [Server settings](docs/dashboard.md)
+
+Use **Color theme** in the top bar to select **System**, **Light**, or **Dark**. Dark mode uses a pure black background and sidebar, charcoal panels, and mint actions. The dashboard saves the choice in your browser.
+
+From an empty dashboard, choose **Start setup**. The **Backup setup guide** in **Connections** walks through a database connection, a backup destination, and the first encrypted backup and verification. After verification, open **Schedules** to set up recurring runs.
+
+| Dashboard area | Available operations |
+| --- | --- |
+| **Connections** | Browse supported Neon, Supabase, PostgreSQL, and MongoDB providers. The saved connections table maps each source to its backup provider and folder. Open **Manage** to rotate credentials, set up storage, or add a separate destination for the same source. |
+| **Backup storage** | Connect Google Drive through OAuth, configure S3-compatible storage, or select an existing rclone remote. Enter an age recipient or generate an age identity and download it for safekeeping. |
+| **Overview and Schedules** | See the selected connection's destination and the combined size of its encrypted archives and manifests. Provider or disk quota appears separately when available. Run a backup with an optional execution ID and timeout. Connect a scoped SendMQ key, create a paused schedule, run a trial, activate after the worker succeeds, pause, or cancel. |
+| **Backup tools and Recovery** | Check the configuration, download a database dump, copy an existing dump entirely in the browser, verify a recovery point or local manifest, download a decrypted dump, or restore into a separate empty managed database. |
+| **Retention and alerts** | Set a retention policy, preview eligible backups, and explicitly confirm deletion. Configure and test an HTTPS webhook for failures, stalled workers, and overdue scheduled backups. |
+
+Managed connection credentials are encrypted at rest. Each managed connection uses a loopback-only worker and a dedicated storage prefix. Keep the dashboard and worker management routes private. Use the delivery-only proxy for SendMQ and keep its delivery credential separate from management access. Never commit a database URL containing a password, a dump, OAuth tokens, or an encryption key. [Worker isolation](docs/isolation.md) · [Managed SendMQ proxy](deploy/managed-trigger.caddy)
+
+For restore from shared Google Drive storage, select the source connection first. Each managed connection has its own archive folder. Then choose a separate, empty target using the same database engine and confirm the target database name. PostgreSQL, Neon, and Supabase targets must be compatible with the archived PostgreSQL objects. Keep protected copies of the dashboard state directory, its managed key, and your age identity so you can recover the connection settings and decrypt the backups. [Recovery guide](docs/recovery.md)
+
+### Dashboard preview
+
+These previews show the connection catalog and a verified recovery point using synthetic backup data.
+
+![DBRaft supported providers and saved connections with backup destinations](assets/dashboard/connections.png)
+
+![DBRaft verified recovery point and signed manifest download](assets/dashboard/recovery.png)
 
 ## Configuration and usage
 
@@ -82,7 +130,22 @@ mongorestore --config /secure/disposable-target.yml --gzip \
 
 Check representative rows or documents before relying on the backup. [Recovery guide](docs/recovery.md)
 
-## Restore drill results
+## Validation results
+
+Dashboard staging and integration tests ran on December 16, 2026 with synthetic data.
+
+The Google Drive check listed the staged backup directly through rclone's `drive` backend. The folder contained the `.age` ciphertext and its `.age.json` signed manifest. The size recorded in the manifest matched the ciphertext in Drive, and the dashboard verified the same backup. For managed Google Drive connections, **Open in Google Drive** opens the backup folder from **Backup storage** or **Recovery**.
+
+| Workflow | Verified result |
+| --- | --- |
+| Managed dashboard → Neon → Google Drive → Neon restore | The dashboard connected with verified TLS, ran the encrypted backup, and verified the manifest. Backup and verification took 41.2 seconds. Restore into a separate empty database took 22.1 seconds, and both rows matched. |
+| Managed dashboard → MongoDB over TLS → encrypted local storage → MongoDB restore | Both synthetic documents matched after restore into a separate empty database. |
+| SendMQ Console → public HTTPS trigger → worker → Google Drive | A trial and one automatic backup succeeded. The automatic archive restored into a separate Neon database in 10.9 seconds. No additional backup ran during the observed interval after pause. The temporary schedule was canceled, the API key revoked, and the tunnel closed. |
+| Automated dashboard API and Chromium suites | Covered provider onboarding, credential rotation, storage, Google OAuth and S3 fixtures, SendMQ trial gating, webhook test delivery, export, restore, and authorization checks. |
+
+The live dashboard-to-SendMQ schedule path still needs an API key with `schedules:read` and `schedules:write`. The Console key used in the staging check lacked schedule scopes. Dashboard onboarding for Supabase, a new Google OAuth grant, S3, and webhook delivery were covered with fixtures. Production rollout requires a pilot backup and restore on the intended infrastructure. [Staging evidence and rollout criteria](docs/production-scheduled-backup-plan.md)
+
+### CLI restore drill results
 
 The live drills ran on December 16, 2026 with synthetic data and a real Google Drive remote. The Drive OAuth client used the `drive.file` scope.
 
@@ -184,12 +247,14 @@ In the SQL Editor of a separate Supabase test project, execute the generated fix
 
 ### Automated local drills
 
-- Run `bash tests/restore-drill.sh` for the PostgreSQL encrypted backup and restore path with rclone's local backend. It verifies retrieval by ID, restored rows, worker restart reconciliation, delivery replay, and a failure alert. [PostgreSQL drill prerequisites](docs/recovery.md)
+- Run `bash tests/restore-drill.sh` for PostgreSQL TLS, encrypted backup and restore, archive tamper rejection, worker supervision and restart, delivery replay, freshness, and backup failure alerts. [PostgreSQL drill prerequisites](docs/recovery.md)
 - Run `bash tests/mongo-restore-drill.sh` for the MongoDB round trip with rclone's local backend and a disposable loopback MongoDB instance. It compares both restored documents with the fixture. [MongoDB drill prerequisites](docs/mongodb.md)
+- Run `bash tests/trigger-proxy.sh` for the Caddy delivery route and public/private route isolation. [Worker CI](.github/workflows/ci.yml)
+- Run `go test ./...`, `go vet ./...`, and `go test -race ./...`. From `web`, run `npm run build`, `npm run typecheck`, and `npm test`. Run `npx playwright install --only-shell chromium` followed by `DBRAFT_BROWSER_TEST=1 npm test` for the browser tests. [Dashboard CI](.github/workflows/web.yml)
 
 ## Roadmap
 
-The CLI prioritizes local logical backups. Bring-your-own-storage guides future work. See the [roadmap](docs/roadmap.md) for what is available and what remains under consideration.
+See the [roadmap](docs/roadmap.md) for available features and planned improvements.
 
 ## Contributing
 

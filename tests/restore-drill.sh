@@ -45,6 +45,10 @@ export PGSSLMODE=verify-full PGCONNECT_TIMEOUT=3
 export PGSSLROOTCERT="$fixture/pg/server.crt" PGPASSFILE="$fixture/pgpass"
 touch "$PGPASSFILE"
 initdb --pgdata="$fixture/pg" --username="$PGUSER" --auth-host=trust --auth-local=trust --no-locale >/dev/null
+printf '%s\n' 'hostssl backup_source drill_reader 127.0.0.1/32 scram-sha-256' \
+  'host all drill_reader 127.0.0.1/32 reject' >"$fixture/reader-hba.conf"
+cat "$fixture/pg/pg_hba.conf" >>"$fixture/reader-hba.conf"
+mv "$fixture/reader-hba.conf" "$fixture/pg/pg_hba.conf"
 openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
   -addext 'subjectAltName=IP:127.0.0.1' -out "$PGSSLROOTCERT" -keyout "$fixture/pg/server.key" \
   2>"$fixture/openssl.log"
@@ -56,6 +60,28 @@ expected='1:restore-check|2:second-fixture-row'
 psql -X -v ON_ERROR_STOP=1 \
   -c 'CREATE TABLE drill_rows (id integer PRIMARY KEY, value text NOT NULL)' \
   -c "INSERT INTO drill_rows VALUES (1, 'restore-check'), (2, 'second-fixture-row')" >/dev/null
+reader_password="$(openssl rand -hex 24)"
+psql -X -v ON_ERROR_STOP=1 -v "reader_password=$reader_password" >/dev/null <<'SQL'
+CREATE ROLE drill_reader LOGIN PASSWORD :'reader_password';
+GRANT CONNECT ON DATABASE backup_source TO drill_reader;
+GRANT USAGE ON SCHEMA public TO drill_reader;
+GRANT SELECT ON TABLE drill_rows TO drill_reader;
+SQL
+printf '127.0.0.1:%s:backup_source:drill_reader:%s\n' "$PGPORT" "$reader_password" >"$PGPASSFILE"
+unset reader_password
+export PGUSER=drill_reader
+[[ "$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT current_user')" == "$PGUSER" ]]
+if PGHOST=localhost PGHOSTADDR=127.0.0.1 psql -XAt -c 'SELECT 1' >"$fixture/check.log" 2>&1; then
+  printf 'Connection accepted a mismatched TLS hostname\n' >&2
+  exit 1
+fi
+grep -F 'does not match host name' "$fixture/check.log" >/dev/null
+touch "$fixture/wrong-pgpass"
+if PGPASSFILE="$fixture/wrong-pgpass" psql -XwAt -c 'SELECT 1' >"$fixture/check.log" 2>&1; then
+  printf 'Connection accepted missing credentials\n' >&2
+  exit 1
+fi
+grep -F 'no password supplied' "$fixture/check.log" >/dev/null
 
 export BACKUP_WORKER_TOKEN="$(openssl rand -hex 32)"
 export BACKUP_MANAGEMENT_TOKEN="$(openssl rand -hex 32)"
@@ -69,6 +95,32 @@ openssl rand -out "$BACKUP_MANIFEST_KEY_FILE" 32
 age-keygen -o "$fixture/identity" 2>"$fixture/age.log"
 export BACKUP_AGE_RECIPIENT="$(age-keygen -y "$fixture/identity")"
 (cd "$repo_dir" && go build -o "$fixture/dbraft" ./cmd/dbraft)
+mkfifo "$fixture/worker-parent"
+worker_files="$(mktemp -d "$fixture/dbraft-worker-XXXXXXXX")"
+TMPDIR="$fixture" DBRAFT_EPHEMERAL_DIR="$worker_files" DBRAFT_SUPERVISED=1 DBRAFT_LISTEN_ADDR=127.0.0.1:0 DBRAFT_STATE_DIR="$fixture/supervised-state" \
+  "$fixture/dbraft" serve <"$fixture/worker-parent" >"$fixture/supervised-address" 2>"$fixture/supervised.log" &
+worker_pid=$!
+exec 9>"$fixture/worker-parent"
+for _ in {1..50}; do
+  [[ -s "$fixture/supervised-address" ]] && break
+  sleep 0.1
+done
+supervised_address="$(cat "$fixture/supervised-address")"
+[[ "$supervised_address" == 127.0.0.1:* ]]
+curl -fsS --max-time 5 -H "Authorization: Bearer $BACKUP_MANAGEMENT_TOKEN" \
+  "http://$supervised_address/manage/history" | jq -e 'length == 0' >/dev/null
+exec 9>&-
+for _ in {1..50}; do
+  kill -0 "$worker_pid" 2>/dev/null || break
+  sleep 0.1
+done
+if kill -0 "$worker_pid" 2>/dev/null; then
+  printf 'Supervised worker stayed alive after its parent stream closed\n' >&2
+  exit 1
+fi
+wait "$worker_pid"
+worker_pid=""
+[[ ! -e "$worker_files" ]]
 manual_remote="drill:$fixture/manual"
 DBRAFT_REMOTE="$manual_remote" PGHOST="$fixture/no-database-socket" \
   "$fixture/dbraft" check-config -source postgres
@@ -184,6 +236,8 @@ await_status "$fresh" succeeded
 jq -e '.UploadState == "started"' "$BACKUP_STATE_DIR/$fresh.json" >/dev/null
 await_replay fixture-normal
 cmp "$fixture/delivery.json" "$BACKUP_STATE_DIR/$fresh.json"
+curl -fsS --max-time 5 -H "$management_auth" "$worker_url/manage/backup-freshness?maxAgeSeconds=900" \
+  | jq -e --arg id "$fresh" '.status == "fresh" and .id == $id' >/dev/null
 
 original_manifest="$fixture/remote/$fresh.age.json"
 cp "$original_manifest" "$fixture/original-manifest.json"
@@ -198,9 +252,24 @@ curl -fsS --max-time 15 -X POST -H "$management_auth" "$worker_url/manage/recove
   | jq -e '.manifest' >"$fixture/verified-manifest.json"
 "$fixture/dbraft" restore-archive -manifest "$fixture/verified-manifest.json" \
   -identity "$fixture/identity" -output "$fixture/recovered.dump"
-pg_restore --exit-on-error --no-owner --no-privileges --dbname=restore_target "$fixture/recovered.dump"
-actual="$(psql -X -At -d restore_target -c "SELECT string_agg(id::text || ':' || value, '|' ORDER BY id) FROM drill_rows")"
+PGUSER=backup_fixture pg_restore --exit-on-error --no-owner --no-privileges --dbname=restore_target "$fixture/recovered.dump"
+actual="$(PGUSER=backup_fixture psql -X -At -d restore_target -c "SELECT string_agg(id::text || ':' || value, '|' ORDER BY id) FROM drill_rows")"
 [[ "$actual" == "$expected" ]]
+
+cp "$fixture/remote/$fresh.age" "$fixture/fresh-original.age"
+printf 'tampered' >>"$fixture/remote/$fresh.age"
+[[ "$(curl -sS --max-time 15 -o "$fixture/verify.json" -w '%{http_code}' -X POST \
+  -H "$management_auth" "$worker_url/manage/recovery?id=$fresh")" == 422 ]]
+mv "$fixture/fresh-original.age" "$fixture/remote/$fresh.age"
+
+mv "$fixture/remote" "$fixture/remote-saved"
+touch "$fixture/remote"
+[[ "$(post_delivery fixture-storage-failure 1)" == 202 ]]
+storage_failed="$(delivery_id fixture-storage-failure)"
+await_status "$storage_failed" failed
+rm "$fixture/remote"
+mv "$fixture/remote-saved" "$fixture/remote"
+[[ ! -e "$fixture/remote/$storage_failed.age.json" ]]
 
 pg_ctl -D "$fixture/pg" -m fast -w stop >/dev/null
 [[ "$(post_delivery fixture-failure 1)" == 202 ]]
@@ -208,4 +277,4 @@ failed="$(delivery_id fixture-failure)"
 await_status "$failed" failed
 curl -fsS --max-time 5 -H "$management_auth" "$worker_url/manage/alerts" \
   | jq -e --arg id "$failed" '.items | any(.id == $id and .kind == "failed")' >/dev/null
-printf 'Restore drill passed. Restart recovery, delivery replay, restored rows, and failure alert verified.\n'
+printf 'Restore drill passed. TLS, credentials, replay, freshness, restore, tamper rejection, and failure alerts verified.\n'

@@ -12,8 +12,12 @@ async function proxy(req: NextRequest) {
       throw new RequestError(400, "Invalid execution ID");
     }
     if (req.method === "POST") checkOrigin(req, "run");
+    const timeout = req.nextUrl.searchParams.get("timeoutSeconds");
+    if (timeout !== null && (req.method !== "POST" || !/^\d{1,4}$/.test(timeout) || Number(timeout) < 1 || Number(timeout) > 7200)) {
+      throw new RequestError(400, "Backup timeout must be between 1 and 7200 seconds");
+    }
     const db = databaseFor(req.nextUrl.searchParams.get("database"));
-    const response = await workerExecution(db, req.method, id);
+    const response = await workerExecution(db, req.method, id, timeout === null ? undefined : Number(timeout), req.signal);
     return new NextResponse(await response.text(), {
       status: response.status,
       headers: {"Content-Type": "text/plain", "Cache-Control": "no-store"},

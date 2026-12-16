@@ -115,6 +115,23 @@ func TestPipeline(t *testing.T) {
 	if _, err := catalog.Verify(ctx, "copied"); !errors.Is(err, ErrUnverified) {
 		t.Fatalf("manifest accepted for a different path: %v", err)
 	}
+	if err := catalog.Delete(ctx, "orphan"); !errors.Is(err, ErrUnverified) {
+		t.Fatalf("unverified archive was eligible for deletion: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "orphan.age")); err != nil {
+		t.Fatalf("unverified archive was removed: %v", err)
+	}
+	if _, err := Run(ctx, fixture{}, strings.TrimSpace(string(pub)), dest, "retired.age"); err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.Delete(ctx, "retired"); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"retired.age", "retired.age.json"} {
+		if _, err := os.Stat(filepath.Join(dir, file)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected deleted artifact %s to be absent: %v", file, err)
+		}
+	}
 
 	out := filepath.Join(dir, "restored")
 	if _, e = RestoreArchive(ctx, m, identity, out); e != nil {

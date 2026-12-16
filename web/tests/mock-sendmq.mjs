@@ -5,5 +5,8 @@ globalThis.fetch = (input, init) => {
   if (typeof input === "string" && input.startsWith(prefix)) {
     input = process.env.TEST_SENDMQ_ORIGIN + "/" + input.slice(prefix.length);
   }
+  if (input === "https://oauth2.googleapis.com/token") input = process.env.TEST_SENDMQ_ORIGIN + "/google-test-token";
+  if (input === "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)") input = process.env.TEST_SENDMQ_ORIGIN + "/google-test-account";
+  if (input === "https://notify.invalid/dbraft") input = process.env.TEST_SENDMQ_ORIGIN + "/test-notification";
   return realFetch(input, init);
 };

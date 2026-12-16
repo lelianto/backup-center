@@ -1,0 +1,14 @@
+# Deploy one site block per public worker hostname. Keep management on a private origin.
+{$DBRAFT_PUBLIC_HOST} {
+	@delivery {
+		method POST
+		path /backup
+		header_regexp X-SendMQ-Delivery-Id ^[^,[:space:]]{1,255}$
+	}
+	handle @delivery {
+		reverse_proxy {$DBRAFT_WORKER_UPSTREAM:127.0.0.1:8080}
+	}
+	handle {
+		respond 404
+	}
+}

@@ -7,6 +7,7 @@
 .pgpass
 *.pgpass
 *.archive
+*.archive.gz
 *.bson
 *.age.json
 *.key
@@ -15,4 +16,5 @@
 .env.*
 rclone.conf
 identity.txt
+*-identity.txt
 client_secret*.json

@@ -1,6 +1,9 @@
 import {dbraftEnv} from "./env";
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
+import {managedConnections, managedEnabled, managedTrigger, type ManagedConnection} from "./managed-connections";
+import {RequestError} from "./request-error";
+export {RequestError} from "./request-error";
 
 type Database = {
   id: string;
@@ -13,13 +16,8 @@ type Database = {
   target?: string;
   stateDir?: string;
   legacy: boolean;
+  managed?: ManagedConnection;
 };
-
-export class RequestError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
-}
 
 function httpsURL(value: unknown, pathname?: string) {
   if (typeof value !== "string") throw Error("Worker URL required");
@@ -41,10 +39,11 @@ function secret(name: unknown) {
   return value;
 }
 
-export function databases(): Database[] {
+export function configuredDatabases(): Database[] {
   const config = dbraftEnv("DATABASES_FILE");
   if (!config) {
     const target = dbraftEnv("PUBLIC_URL");
+    if (managedEnabled() && !dbraftEnv("WORKER_TOKEN")) return [];
     return [{
       id: "default",
       name: dbraftEnv("PROJECT_NAME") || "Configured worker",
@@ -89,6 +88,18 @@ export function databases(): Database[] {
     return {id, name, type, workerOrigin, workerToken, managementToken, target, sendmqKey,
       stateDir: join(root, id), legacy: false};
   });
+}
+
+export function databases(): Database[] {
+  const configured = configuredDatabases();
+  const root = dbraftEnv("MANAGEMENT_STATE_DIR");
+  return [...configured, ...managedConnections().map((connection): Database => {
+    if (!root || configured.some(db => db.id === connection.id)) throw Error("Conflicting database registry entry");
+    return {id: connection.id, name: connection.name, type: connection.provider, workerOrigin: "",
+      workerToken: connection.workerToken, managementToken: connection.managementToken,
+      stateDir: join(root, connection.id), legacy: false, managed: connection,
+      target: connection.sendmqKey ? managedTrigger(connection.id) : undefined, sendmqKey: connection.sendmqKey};
+  })];
 }
 
 export function databaseFor(id: string | null): Database {

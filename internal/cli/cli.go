@@ -17,7 +17,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -212,7 +214,9 @@ func serve() error {
 	}
 	defer lock.Close()
 	catalog := remote.Catalog{Destination: config.Env("REMOTE")}
-	w, err := worker.New(config.Env("WORKER_TOKEN"), stateDir, func(ctx context.Context, id string, beforeUpload func() error) error {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	w, err := worker.NewWithContext(ctx, config.Env("WORKER_TOKEN"), stateDir, func(ctx context.Context, id string, beforeUpload func() error) error {
 		_, e := remote.RunWithUploadCheck(ctx, databaseSource(config.Env("SOURCE")), config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), id+".age", beforeUpload)
 		return e
 	})
@@ -231,13 +235,26 @@ func serve() error {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 31 * time.Minute, IdleTimeout: 30 * time.Second}
+	supervised := config.Env("SUPERVISED") == "1"
+	if supervised && addr != "127.0.0.1:0" {
+		return errors.New("supervised workers require a dynamic loopback address")
+	}
+	if dir := config.Env("EPHEMERAL_DIR"); supervised && dir != "" {
+		parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
+		temp, tempErr := filepath.EvalSymlinks(os.TempDir())
+		info, statErr := os.Lstat(dir)
+		if err != nil || tempErr != nil || statErr != nil || parent != temp || !strings.HasPrefix(filepath.Base(dir), "dbraft-worker-") ||
+			!info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			return errors.New("invalid supervised worker credential directory")
+		}
+		defer os.RemoveAll(dir)
+	}
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 121 * time.Minute, IdleTimeout: 30 * time.Second}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	ctx, stop := context.WithCancel(context.Background())
 	done, err := w.StartRecovery(ctx, catalog.Reconcile)
 	if err != nil {
 		stop()
@@ -246,8 +263,23 @@ func serve() error {
 	defer func() {
 		stop()
 		<-done
+		w.Wait()
 	}()
-	return srv.Serve(listener)
+	if supervised {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+			_ = srv.Close()
+		}()
+		if _, err := fmt.Fprintln(os.Stdout, listener.Addr()); err != nil {
+			return err
+		}
+	}
+	err = srv.Serve(listener)
+	if supervised && errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 func databaseSource(mode string) backup.Source {
