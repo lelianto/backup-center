@@ -2,10 +2,10 @@
 
 ## 1. Install the tools
 
-Build `backup-center` from the repository root. Install [age and age-keygen](https://github.com/FiloSottile/age#installation), [rclone](https://rclone.org/install/), and your source's database tools. The examples use a Unix shell.
+Build `dbraft` from the repository root. Install [age and age-keygen](https://github.com/FiloSottile/age#installation), [rclone](https://rclone.org/install/), and your source's database tools. The examples use a Unix shell.
 
 ```sh
-go build -o backup-center ./cmd/backup-center
+go build -o dbraft ./cmd/dbraft
 ```
 
 ## 2. Connect your Drive
@@ -14,10 +14,10 @@ Create a desktop OAuth client for your Google Cloud project with the Drive API e
 
 ```sh
 rclone lsd gdrive:
-export BACKUP_REMOTE=gdrive:backup-center
+export DBRAFT_REMOTE=gdrive:dbraft
 ```
 
-With `drive.file`, rclone can access the files and folders it creates through that client. Use a new folder path for the destination. Backup Center accepts remote names made of letters, digits, underscores, or hyphens and folder paths made of those characters plus slashes. Keep access to the OAuth client for recovery.
+With `drive.file`, rclone can access the files and folders it creates through that client. Use a new folder path for the destination. DBRaft accepts remote names made of letters, digits, underscores, or hyphens and folder paths made of those characters plus slashes. Keep access to the OAuth client for recovery.
 
 ## 3. Set up encryption and database access
 
@@ -32,11 +32,11 @@ age-keygen -y identity.txt
 On the backup host, set the recipient and create a private manifest authentication key. Keep an independent protected copy of the manifest key for recovery. The backup host needs the public age recipient and the manifest key.
 
 ```sh
-export BACKUP_AGE_RECIPIENT='replace-with-your-age-public-recipient'
+export DBRAFT_AGE_RECIPIENT='replace-with-your-age-public-recipient'
 umask 077
-mkdir -p "$HOME/.config/backup-center"
-export BACKUP_MANIFEST_KEY_FILE="$HOME/.config/backup-center/manifest.key"
-(set -C; openssl rand 32 > "$BACKUP_MANIFEST_KEY_FILE")
+mkdir -p "$HOME/.config/dbraft"
+export DBRAFT_MANIFEST_KEY_FILE="$HOME/.config/dbraft/manifest.key"
+(set -C; openssl rand 32 > "$DBRAFT_MANIFEST_KEY_FILE")
 ```
 
 If the manifest key already exists, keep using it. The command above refuses to overwrite it. Configure [PostgreSQL or Supabase](postgresql.md) with a private password file and a trusted TLS CA. For [MongoDB](mongodb.md), use a private Database Tools config file.
@@ -44,7 +44,7 @@ If the manifest key already exists, keep using it. The command above refuses to 
 ## 4. Back up and test recovery
 
 ```sh
-./backup-center backup -source postgres
+./dbraft backup -source postgres
 ```
 
 Use the matching source name and optionally increase the overall deadline with `-timeout 2h`. On success, the JSON output gives you the archive and its manifest. Save a trusted copy of the manifest outside the destination and follow the [restore guide](recovery.md) to recover into a disposable database. The backup host needs temporary disk space for one ciphertext archive and reads that archive back from Drive after upload to verify it.

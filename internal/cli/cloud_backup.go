@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -14,22 +14,27 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lelianto/backup-center/internal/backup"
-	"github.com/lelianto/backup-center/internal/remote"
+	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/config"
+	"github.com/lelianto/dbraft/internal/remote"
 )
 
-const usage = `Usage: backup-center <command> [flags]
+const usage = `DBRaft — Back up on your terms.
 
+Usage: dbraft <command> [flags]
+
+  postgres, supabase, mongo
+                    Export a database to a local file
+  import            Copy an existing export to a new local file
   backup            Export, encrypt, upload, and verify a database backup
   verify            Verify a remote archive using its signed manifest
   restore-archive   Recover a local database dump from an encrypted backup
   serve             Run the backup worker
   remote-postgres, remote-supabase, remote-mongo
                     Run an encrypted backup with an explicit name
-  postgres, supabase, mongo, import
-                    Write a plaintext local backup
+  version           Print the DBRaft version
 
-Run backup-center backup -h for backup flags.
+Run dbraft <command> -h for options on export and recovery commands.
 `
 
 func runBackup(args []string) error {
@@ -68,15 +73,20 @@ func runBackup(args []string) error {
 		return fmt.Errorf("generate backup name: %w", err)
 	}
 	name := *source + "-" + time.Now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(random[:]) + ".age"
-	result, err := remote.Run(ctx, databaseSource(*source), os.Getenv("BACKUP_AGE_RECIPIENT"), os.Getenv("BACKUP_REMOTE"), name)
+	progress("Exporting and encrypting %s for remote backup.\n", *source)
+	result, err := remote.Run(ctx, databaseSource(*source), config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), name)
 	if err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("backup interrupted (%w): %w", ctx.Err(), err)
 		}
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(struct {
+	err = json.NewEncoder(os.Stdout).Encode(struct {
 		backup.Result
 		Manifest string
 	}{Result: result, Manifest: result.Path + ".json"})
+	if err == nil {
+		progress("Backup verified. Output: %q\n", result.Path)
+	}
+	return err
 }

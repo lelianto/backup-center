@@ -1,3 +1,4 @@
+import {dbraftEnv} from "./env";
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
 
@@ -41,17 +42,17 @@ function secret(name: unknown) {
 }
 
 export function databases(): Database[] {
-  const config = process.env.BACKUP_DATABASES_FILE;
+  const config = dbraftEnv("DATABASES_FILE");
   if (!config) {
-    const target = process.env.BACKUP_PUBLIC_URL;
+    const target = dbraftEnv("PUBLIC_URL");
     return [{
       id: "default",
-      name: process.env.BACKUP_PROJECT_NAME || "Configured worker",
-      type: process.env.BACKUP_SOURCE || "unknown",
+      name: dbraftEnv("PROJECT_NAME") || "Configured worker",
+      type: dbraftEnv("SOURCE") || "unknown",
       workerOrigin: "http://127.0.0.1:8080",
-      workerToken: process.env.BACKUP_WORKER_TOKEN,
-      managementToken: process.env.BACKUP_MANAGEMENT_TOKEN,
-      stateDir: process.env.BACKUP_STATE_DIR,
+      workerToken: dbraftEnv("WORKER_TOKEN"),
+      managementToken: dbraftEnv("MANAGEMENT_TOKEN"),
+      stateDir: dbraftEnv("STATE_DIR"),
       sendmqKey: process.env.SENDMQ_API_KEY,
       target: target && httpsURL(target).href,
       legacy: true,
@@ -59,7 +60,7 @@ export function databases(): Database[] {
   }
   const entries = JSON.parse(readFileSync(config, "utf8"));
   if (!Array.isArray(entries) || entries.length === 0) throw Error("Empty database registry");
-  const root = process.env.BACKUP_MANAGEMENT_STATE_DIR;
+  const root = dbraftEnv("MANAGEMENT_STATE_DIR");
   if (!root) throw Error("Management state directory required");
   const ids = new Set<string>();
   const origins = new Set<string>();
