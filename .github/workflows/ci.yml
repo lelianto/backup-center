@@ -41,3 +41,86 @@ jobs:
             const result = db.adminCommand({listDatabases: 1, nameOnly: true});
             if (!result.ok || result.databases.some(x => /^dbraft_live_[0-9a-f]{32}_/.test(x.name))) quit(1);
           '
+
+  mysql-family:
+    name: ${{ matrix.engine }} encrypted backup and restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: mysql
+            image: mysql:8.4
+            client: mysql
+            dump: mysqldump
+            tls_option: ssl-mode=VERIFY_IDENTITY
+          - engine: mariadb
+            image: mariadb:11.4
+            client: mariadb
+            dump: mariadb-dump
+            tls_option: ssl-verify-server-cert=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: stable
+          cache: false
+      - run: sudo apt-get update && sudo apt-get install -y age rclone jq
+      - name: Run live encrypted backup, restore and verification
+        shell: bash
+        env:
+          DBRAFT_LIVE_SOURCE: ${{ matrix.engine }}
+          FIXTURE_IMAGE: ${{ matrix.image }}
+          FIXTURE_CLIENT: ${{ matrix.client }}
+          FIXTURE_DUMP: ${{ matrix.dump }}
+          FIXTURE_TLS_OPTION: ${{ matrix.tls_option }}
+        run: |
+          set -Eeuo pipefail
+          fixture="$(mktemp -d "$RUNNER_TEMP/dbraft-mysql.XXXXXX")"
+          trap 'docker rm -f dbraft-mysql >/dev/null 2>&1 || true; rm -rf "$fixture"' EXIT
+          chmod 755 "$fixture"
+          mkdir "$fixture/tls" "$fixture/bin"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=dbraft-test-ca \
+            -keyout "$fixture/ca.key" -out "$fixture/tls/ca.pem" >/dev/null 2>&1
+          openssl req -new -newkey rsa:2048 -nodes -subj /CN=127.0.0.1 \
+            -keyout "$fixture/tls/server-key.pem" -out "$fixture/server.csr" >/dev/null 2>&1
+          printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' >"$fixture/server.ext"
+          openssl x509 -req -days 1 -in "$fixture/server.csr" -CA "$fixture/tls/ca.pem" \
+            -CAkey "$fixture/ca.key" -CAcreateserial -extfile "$fixture/server.ext" \
+            -out "$fixture/tls/server.pem"
+          chmod 755 "$fixture/tls"
+          chmod 644 "$fixture/tls/"*.pem
+          password="$(openssl rand -hex 24)"
+          export MYSQL_ROOT_PASSWORD="$password"
+          echo "::add-mask::$password"
+          export DBRAFT_MYSQL_CONFIG="$fixture/client.cnf"
+          (
+            umask 077
+            printf '[client]\nprotocol=tcp\nhost=127.0.0.1\nuser=root\npassword=%s\nssl-ca=%s\n%s\n' \
+              "$password" "$fixture/tls/ca.pem" "$FIXTURE_TLS_OPTION" >"$DBRAFT_MYSQL_CONFIG"
+          )
+          docker run --detach --rm --name dbraft-mysql --network none \
+            -e MYSQL_ROOT_PASSWORD --mount "type=bind,source=$fixture,target=$fixture,readonly" \
+            "$FIXTURE_IMAGE" --ssl-ca="$fixture/tls/ca.pem" --ssl-cert="$fixture/tls/server.pem" \
+            --ssl-key="$fixture/tls/server-key.pem" --require-secure-transport=ON --event-scheduler=OFF
+          unset MYSQL_ROOT_PASSWORD password
+          for tool in "$FIXTURE_CLIENT" "$FIXTURE_DUMP"; do
+            printf '#!/usr/bin/env bash\nexec docker exec -i dbraft-mysql %s "$@"\n' "$tool" > "$fixture/bin/$tool"
+            chmod +x "$fixture/bin/$tool"
+          done
+          export PATH="$fixture/bin:$PATH"
+          client=("$FIXTURE_CLIENT" "--defaults-file=$DBRAFT_MYSQL_CONFIG" --batch --skip-column-names)
+          for ((i=0; i<60; i++)); do
+            if "${client[@]}" -e 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          "${client[@]}" -e "SELECT VERSION(); SHOW SESSION STATUS LIKE 'Ssl_cipher';"
+          cipher="$("${client[@]}" -e "SHOW SESSION STATUS LIKE 'Ssl_cipher'" | cut -f2)"
+          [[ -n "$cipher" ]]
+          export DBRAFT_MYSQL_DATABASE=dbraft_live_source
+          export DBRAFT_MYSQL_TARGET_DATABASE=dbraft_live_target
+          "${client[@]}" -e 'CREATE DATABASE dbraft_live_source; CREATE DATABASE dbraft_live_target;'
+          bash tests/live/mysql.sh
