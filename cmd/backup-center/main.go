@@ -3,6 +3,7 @@ package main
 import (
  "context"
  "encoding/json"
+ "errors"
  "flag"
  "fmt"
  "io"
@@ -33,8 +34,10 @@ func (s input) Export(ctx context.Context,w io.Writer) error {
  }
 }
 func run() error {
- if len(os.Args)<2 {return fmt.Errorf("usage: backup-center import|postgres|supabase -output FILE")}
+ if len(os.Args)<2 {fmt.Fprint(os.Stderr, usage);return fmt.Errorf("command required")}
  mode:=os.Args[1]
+ if mode=="-h" || mode=="--help" || mode=="help"{fmt.Print(usage);return nil}
+ if mode=="backup"{return runBackup(os.Args[2:])}
  if mode=="serve"{return serve()}
  if mode=="verify" || mode=="restore-archive"{return runRecovery(mode)}
  if mode=="remote-postgres" || mode=="remote-supabase" || mode=="remote-mongo" {return runRemote(mode)}
@@ -52,7 +55,7 @@ func run() error {
  if err!=nil{return err}
  return json.NewEncoder(os.Stdout).Encode(result)
 }
-func main(){if err:=run();err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}}
+func main(){if err:=run();err!=nil && !errors.Is(err,flag.ErrHelp){fmt.Fprintln(os.Stderr,err);os.Exit(1)}}
 
 func runRemote(mode string) error {
  fs:=flag.NewFlagSet(mode,flag.ContinueOnError)

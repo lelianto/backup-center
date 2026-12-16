@@ -173,11 +173,14 @@ test("authenticated management API scopes policies, histories, recovery and sche
   }
 
   const inventory = "/api/manage?view=inventory";
-  for (const path of [inventory, "/api/schedules", "/api/recovery", "/api/backup?id=trial"]) {
+  for (const path of ["/", inventory, "/api/schedules", "/api/recovery", "/api/backup?id=trial"]) {
     const response = await call(path, undefined, {noAuth: true});
     assert.equal(response.status, 401);
     await response.arrayBuffer();
   }
+  const dashboard = await call("/");
+  assert.equal(dashboard.status, 200);
+  await dashboard.arrayBuffer();
   const listed = await expect(inventory, 200);
   assert.deepEqual(listed.connections.map(item => item.id), databaseNames);
   assert.deepEqual(Object.keys(listed.connections[0]).sort(), ["configuration", "id", "name", "type"]);

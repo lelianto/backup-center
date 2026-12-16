@@ -3,6 +3,15 @@
 *.dump
 *.sql
 *.age
+.pgpass
+*.pgpass
+*.archive
+*.bson
+*.age.json
+*.key
+*.pem
 .env
 .env.*
 rclone.conf
+identity.txt
+client_secret*.json

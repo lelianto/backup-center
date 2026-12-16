@@ -7,4 +7,4 @@ Run:
   go run ./cmd/backup-center postgres -output local.dump
   go run ./cmd/backup-center supabase -output local.dump
 Output is a custom-format logical dump of accessible database objects, not a complete Supabase project backup. Global roles, Storage object bytes, project settings and external secrets are not included. Managed schemas may require special permissions and restore procedures. Do not restore blindly into a live project.
-No encryption yet: use synthetic data in a private directory. Validate with pg_restore --list and a disposable restore before trusting any dump. No production connection or live restore has been tested.
+These local commands produce plaintext files. Use synthetic data in a private directory. For encrypted uploads, follow the [Google Drive quickstart](remote.md). Validate with `pg_restore --list` and a disposable restore. The automated restore drill uses a disposable TLS PostgreSQL server.

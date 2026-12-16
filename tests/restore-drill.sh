@@ -66,6 +66,18 @@ openssl rand -out "$BACKUP_MANIFEST_KEY_FILE" 32
 age-keygen -o "$fixture/identity" 2>"$fixture/age.log"
 export BACKUP_AGE_RECIPIENT="$(age-keygen -y "$fixture/identity")"
 (cd "$repo_dir" && go build -o "$fixture/backup-center" ./cmd/backup-center)
+manual_remote="drill:$fixture/manual"
+manual_result="$(BACKUP_REMOTE="$manual_remote" "$fixture/backup-center" backup -source postgres)"
+manual_name="$(jq -er --arg remote "$manual_remote/" '
+  .Path | select(startswith($remote)) | ltrimstr($remote) |
+  select(test("^postgres-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}[.]age$"))
+' <<<"$manual_result")"
+# Check that the command returns a matching manifest and can restore its pair.
+jq -e '.Manifest == (.Path + ".json") and .Bytes > 0' <<<"$manual_result" >/dev/null
+"$fixture/backup-center" restore-archive -manifest "$fixture/manual/$manual_name.json" \
+  -identity "$fixture/identity" -output "$fixture/manual.dump" >/dev/null
+pg_restore --list "$fixture/manual.dump" | grep -F 'TABLE DATA public drill_rows' >/dev/null
+
 worker_url="http://$BACKUP_LISTEN_ADDR"
 delivery_auth="Authorization: Bearer $BACKUP_WORKER_TOKEN"
 management_auth="Authorization: Bearer $BACKUP_MANAGEMENT_TOKEN"

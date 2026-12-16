@@ -29,7 +29,9 @@ func (s encryptedSource) Export(ctx context.Context,w io.Writer) error {
  pipe,err:=cmd.StdinPipe()
  if err!=nil{return err}
  if err=cmd.Start();err!=nil{return err}
- exportErr:=s.source.Export(ctx,pipe)
+ written:=&counter{w:pipe}
+ exportErr:=s.source.Export(ctx,written)
+ if exportErr==nil && written.n==0 {exportErr=errors.New("database export was empty")}
  closeErr:=pipe.Close()
  if exportErr!=nil || closeErr!=nil {_=cmd.Process.Kill()}
  waitErr:=cmd.Wait()

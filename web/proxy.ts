@@ -6,7 +6,7 @@ async function equal(a:string,b:string){
  for(let i=0;i<u.length;i++)diff|=u[i]^v[i];
  return diff===0;
 }
-export async function middleware(req:NextRequest){
+export async function proxy(req:NextRequest){
  const password=process.env.DASHBOARD_PASSWORD;
  if(!password || password.length<32)return new NextResponse("Dashboard not configured",{status:503});
  const expected="Basic "+btoa("admin:"+password);

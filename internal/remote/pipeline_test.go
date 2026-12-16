@@ -13,6 +13,9 @@ import (
 )
 
 type fixture struct{ fail bool }
+type emptyFixture struct{}
+
+func (emptyFixture) Export(context.Context, io.Writer) error { return nil }
 
 func (s fixture) Export(_ context.Context, w io.Writer) error {
 	_, e := io.WriteString(w, "synthetic secret")
@@ -105,6 +108,14 @@ func TestPipeline(t *testing.T) {
 	}
 	if _, e = os.Stat(filepath.Join(dir, "bad.age")); !os.IsNotExist(e) {
 		t.Fatal("failed export uploaded")
+	}
+	if _, err := Run(ctx, emptyFixture{}, strings.TrimSpace(string(pub)), dest, "empty.age"); err == nil {
+		t.Fatal("expected empty export to fail")
+	}
+	for _, name := range []string{"empty.age", "empty.age.json"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("empty export published %s: %v", name, err)
+		}
 	}
 	blocked := errors.New("upload boundary not persisted")
 	if _, err := RunWithUploadCheck(ctx, fixture{}, strings.TrimSpace(string(pub)), dest, "blocked.age",
