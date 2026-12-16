@@ -17,6 +17,7 @@ import (
 
 	"github.com/lelianto/dbraft/internal/backup"
 	"github.com/lelianto/dbraft/internal/config"
+	"github.com/lelianto/dbraft/internal/mysql"
 	"github.com/lelianto/dbraft/internal/remote"
 )
 
@@ -24,7 +25,7 @@ const usage = `DBRaft — Back up on your terms.
 
 Usage: dbraft <command> [flags]
 
-  postgres, supabase, mongo
+  postgres, supabase, mongo, sqlite, mysql, mariadb
                     Export a database to a local file
   import            Copy an existing export to a new local file
   backup            Export, encrypt, upload, and verify a database backup
@@ -32,7 +33,8 @@ Usage: dbraft <command> [flags]
   verify            Verify a remote archive using its signed manifest
   restore-archive   Recover a local database dump from an encrypted backup
   serve             Run the backup worker
-  remote-postgres, remote-supabase, remote-mongo
+  remote-postgres, remote-supabase, remote-mongo,
+  remote-sqlite, remote-mysql, remote-mariadb
                     Run an encrypted backup with an explicit name
   version           Print the DBRaft version
 
@@ -41,7 +43,7 @@ Run dbraft <command> -h for options on export and recovery commands.
 
 func runBackup(args []string) error {
 	flags := flag.NewFlagSet("backup", flag.ContinueOnError)
-	source := flags.String("source", "", "database engine: postgres, supabase, or mongo")
+	source := flags.String("source", "", "database engine: postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	timeout := flags.Duration("timeout", 30*time.Minute, "deadline for export, upload, and verification")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -85,7 +87,7 @@ func runBackup(args []string) error {
 
 func runCheckConfig(args []string) error {
 	flags := flag.NewFlagSet("check-config", flag.ContinueOnError)
-	source := flags.String("source", "", "database engine: postgres, supabase, or mongo")
+	source := flags.String("source", "", "database engine: postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	timeout := flags.Duration("timeout", 10*time.Second, "deadline for configuration checks")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -108,16 +110,22 @@ func runCheckConfig(args []string) error {
 }
 
 func checkBackupTools(source string) error {
-	var dumpTool string
+	var tools []string
 	switch source {
 	case "postgres", "supabase":
-		dumpTool = "pg_dump"
+		tools = []string{"pg_dump"}
 	case "mongo":
-		dumpTool = "mongodump"
+		tools = []string{"mongodump"}
+	case "sqlite":
+		tools = []string{"sqlite3"}
+	case "mysql", "mariadb":
+		if _, err := mysql.FindDumpTool(source == "mariadb"); err != nil {
+			return fmt.Errorf("backup requires mysqldump or mariadb-dump on PATH: %w", err)
+		}
 	default:
-		return errors.New("-source must be postgres, supabase, or mongo")
+		return errors.New("-source must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	}
-	for _, tool := range []string{dumpTool, "age", "rclone"} {
+	for _, tool := range append(tools, "age", "rclone") {
 		if _, err := exec.LookPath(tool); err != nil {
 			return fmt.Errorf("backup requires %s on PATH: %w", tool, err)
 		}

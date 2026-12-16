@@ -21,8 +21,8 @@ func CheckConfig(ctx context.Context, recipient, destination string) error {
 	if !remotePattern.MatchString(destination) {
 		return errors.New("DBRAFT_REMOTE must be a named rclone remote with an optional folder")
 	}
-	if _, err := manifestKey(); err != nil {
-		return fmt.Errorf("check DBRAFT_MANIFEST_KEY_FILE: %w", err)
+	if _, err := loadManifestKeys(); err != nil {
+		return fmt.Errorf("check manifest key configuration: %w", err)
 	}
 	// A nil Stdin supplies an empty input, and a nil Stdout discards the ciphertext.
 	err := exec.CommandContext(ctx, "age", "--encrypt", "--recipient", recipient).Run()

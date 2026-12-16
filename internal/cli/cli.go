@@ -9,8 +9,10 @@ import (
 	"github.com/lelianto/dbraft/internal/backup"
 	"github.com/lelianto/dbraft/internal/config"
 	"github.com/lelianto/dbraft/internal/mongo"
+	"github.com/lelianto/dbraft/internal/mysql"
 	"github.com/lelianto/dbraft/internal/postgres"
 	"github.com/lelianto/dbraft/internal/remote"
+	"github.com/lelianto/dbraft/internal/sqlite"
 	"github.com/lelianto/dbraft/internal/worker"
 	"io"
 	"net"
@@ -76,10 +78,10 @@ func run() error {
 	if mode == "verify" || mode == "restore-archive" {
 		return runRecovery(mode)
 	}
-	if mode == "remote-postgres" || mode == "remote-supabase" || mode == "remote-mongo" {
+	if strings.HasPrefix(mode, "remote-") && validSource(strings.TrimPrefix(mode, "remote-")) {
 		return runRemote(mode)
 	}
-	if mode != "import" && mode != "postgres" && mode != "supabase" && mode != "mongo" {
+	if mode != "import" && !validSource(mode) {
 		return fmt.Errorf("unknown command %q; run dbraft --help", mode)
 	}
 	fs := flag.NewFlagSet(mode, flag.ContinueOnError)
@@ -204,8 +206,8 @@ func runRecovery(mode string) error {
 
 func serve() error {
 	source := config.Env("SOURCE")
-	if source != "postgres" && source != "supabase" && source != "mongo" {
-		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, or mongo")
+	if !validSource(source) {
+		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	}
 	stateDir := config.Env("STATE_DIR")
 	lock, err := worker.LockStateDirectory(stateDir)
@@ -282,9 +284,23 @@ func serve() error {
 	return err
 }
 
-func databaseSource(mode string) backup.Source {
-	if mode == "mongo" || mode == "remote-mongo" {
-		return mongo.Source{}
+func validSource(source string) bool {
+	switch source {
+	case "postgres", "supabase", "mongo", "sqlite", "mysql", "mariadb":
+		return true
 	}
-	return postgres.Source{Supabase: mode == "supabase" || mode == "remote-supabase"}
+	return false
+}
+
+func databaseSource(mode string) backup.Source {
+	source := strings.TrimPrefix(mode, "remote-")
+	switch source {
+	case "mongo":
+		return mongo.Source{}
+	case "sqlite":
+		return sqlite.Source{}
+	case "mysql", "mariadb":
+		return mysql.Source{MariaDB: source == "mariadb"}
+	}
+	return postgres.Source{Supabase: source == "supabase"}
 }

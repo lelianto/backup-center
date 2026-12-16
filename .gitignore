@@ -3,6 +3,7 @@
 /backups/
 *.dump
 *.sql
+!tests/live/*.sql
 *.age
 .pgpass
 *.pgpass

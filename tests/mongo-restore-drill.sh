@@ -54,6 +54,7 @@ fi
 export DBRAFT_MONGO_CONFIG="$fixture/mongodump.yml"
 printf 'uri: "mongodb://127.0.0.1:%s/drill_source?directConnection=true&serverSelectionTimeoutMS=1000"\n' \
   "$port" >"$DBRAFT_MONGO_CONFIG"
+unset DBRAFT_MANIFEST_KEYRING_FILE
 export DBRAFT_MANIFEST_KEY_FILE="$fixture/manifest.key"
 openssl rand -out "$DBRAFT_MANIFEST_KEY_FILE" 32
 age-keygen -o "$fixture/identity" 2>"$fixture/age.log"

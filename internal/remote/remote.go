@@ -55,7 +55,7 @@ func Run(ctx context.Context,src backup.Source,recipient,destination,name string
 func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, destination, name string, beforeUpload func() error) (backup.Result,error) {
  if !recipientPattern.MatchString(recipient){return backup.Result{},errors.New("native age public recipient required")}
  if !remotePattern.MatchString(destination) || !namePattern.MatchString(name){return backup.Result{},errors.New("invalid remote or backup name")}
- key,err:=manifestKey();if err!=nil{return backup.Result{},err}
+ keys,err:=loadManifestKeys();if err!=nil{return backup.Result{},err}
  dir,err:=os.MkdirTemp("","dbraft-encrypted-*")
  if err!=nil{return backup.Result{},err}
  defer os.RemoveAll(dir)
@@ -70,10 +70,11 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
  cmd.Stderr=io.Discard
  if err=cmd.Run();err!=nil{return backup.Result{},fmt.Errorf("encrypted upload failed: %w",err)}
  result.Path=target
- m:=Manifest{Version:1,Path:target,Bytes:result.Bytes,SHA256:result.SHA256}
+ m:=Manifest{Path:target,Bytes:result.Bytes,SHA256:result.SHA256}
+ keys.prepare(&m)
  if err:=verifyBytes(ctx,m);err!=nil{return backup.Result{},err}
  m.VerifiedAt=time.Now().UTC()
- if err:=SignManifest(&m,key);err!=nil{return backup.Result{},err}
+ if err:=keys.sign(&m);err!=nil{return backup.Result{},err}
  data,err:=json.Marshal(m);if err!=nil{return backup.Result{},err}
  manifest:=filepath.Join(dir,"manifest.json")
  if err=os.WriteFile(manifest,data,0600);err!=nil{return backup.Result{},err}
