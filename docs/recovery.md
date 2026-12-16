@@ -2,16 +2,16 @@
 
 Remote backups store an age-encrypted archive and a JSON sidecar. The worker streams the archive back, compares SHA-256 and size, and then writes the HMAC-signed manifest. The HMAC authenticates manifest fields. Keep a trusted copy separately to protect access to the metadata if the remote is unavailable. A failed verification or manifest upload can leave an orphan encrypted object.
 
-Use the manifest path printed by `dbraft backup` or download a verified manifest from the dashboard's Recovery card. To fetch it from Drive, copy the exact `Manifest` value returned by the CLI into the command below. Use the original rclone remote name and folder because the signed manifest contains the archive path. Set `DBRAFT_MANIFEST_KEY_FILE` to the matching key in the recovery environment.
+Use the `ID` printed by `dbraft backup` or the backup ID from the dashboard. For an older backup, use the archive basename without `.age`. Set `DBRAFT_REMOTE` to the original rclone remote name and folder and `DBRAFT_MANIFEST_KEY_FILE` to the matching private key. The recovery host also needs the age identity paired with the backup recipient.
 
 ```sh
 umask 077
 restore_dir="$(mktemp -d)"
-rclone copyto --immutable -- 'gdrive:dbraft/REPLACE_WITH_BACKUP.age.json' "$restore_dir/manifest.json"
-./dbraft verify -manifest "$restore_dir/manifest.json"
-./dbraft restore-archive -manifest "$restore_dir/manifest.json" \
+./dbraft restore-archive -id 'REPLACE_WITH_BACKUP_ID' \
   -identity /secure/identity.txt -output "$restore_dir/recovered.dump"
 ```
+
+DBRaft authenticates the remote manifest and checks the downloaded ciphertext before publishing the decrypted file. IDs accept up to 100 letters, digits, underscores, or hyphens. To recover with a trusted manifest from the dashboard or an independent copy, pass `-manifest /path/to/manifest.json` in place of `-id`.
 
 Keep the decrypted dump in a private local directory. For PostgreSQL or Supabase, use compatible tools and connect only to an isolated disposable database. Set `PGHOST`, `PGPORT`, `PGUSER`, and `PGDATABASE` for that target before restoring.
 
@@ -27,4 +27,4 @@ The verified retention dry run discovers archives and manifests in the selected 
 Pipeline tests use real age and the rclone local backend. The PostgreSQL integration test is opt-in.
 
 
-Run `bash tests/restore-drill.sh` from a checkout with PostgreSQL server and client tools, age, rclone, openssl, curl, jq, and Python 3 installed. The drill runs the compiled worker, a disposable TLS PostgreSQL fixture, and a local rclone remote. It verifies restart reconciliation, repeated deliveries, manifest retrieval, and restoration of known rows into a separate database. It also checks the alert feed after a failed backup. CI runs the drill with synthetic data.
+Run `bash tests/restore-drill.sh` from a checkout with PostgreSQL server and client tools, age, rclone, openssl, curl, jq, and Python 3 installed. The drill runs the compiled worker, a disposable TLS PostgreSQL fixture, and a local rclone remote. It verifies restart reconciliation, repeated deliveries, archive retrieval by ID, and restoration of known rows into a separate database. It also checks the alert feed after a failed backup. CI runs the drill with synthetic data.

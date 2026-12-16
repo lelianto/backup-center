@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"syscall"
 
 	"github.com/lelianto/dbraft/internal/config"
 )
@@ -46,9 +48,22 @@ func manifestKey() ([]byte, error) {
 	if path == "" {
 		return nil, errors.New("DBRAFT_MANIFEST_KEY_FILE required")
 	}
-	b, e := os.ReadFile(path)
-	if e != nil {
-		return nil, e
+	// Open without blocking on a FIFO, then check the opened file before reading it.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("DBRAFT_MANIFEST_KEY_FILE must reference a private regular file (use mode 0400 or 0600)")
+	}
+	b, err := io.ReadAll(file)
+	if err != nil {
+		return nil, err
 	}
 	if len(b) < 32 {
 		return nil, errors.New("manifest key too short")

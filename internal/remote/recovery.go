@@ -28,8 +28,13 @@ func Verify(ctx context.Context,m Manifest) error {
  key,e:=manifestKey();if e!=nil{return e};if e=AuthenticateManifest(m,key);e!=nil{return e}
  return verifyBytes(ctx,m)
 }
+func validArchiveManifest(m Manifest) bool {
+	return m.Version == 1 && strings.HasSuffix(m.Path, ".age") &&
+		remotePattern.MatchString(strings.TrimSuffix(m.Path, ".age")) && m.Bytes > 0 && len(m.SHA256) == 64
+}
+
 func verifyBytes(ctx context.Context,m Manifest) error {
- if m.Version!=1 || !strings.HasSuffix(m.Path,".age") || !remotePattern.MatchString(strings.TrimSuffix(m.Path,".age")) || m.Bytes<=0 || len(m.SHA256)!=64{return errors.New("invalid manifest")}
+ if !validArchiveManifest(m){return errors.New("invalid manifest")}
  cmd:=exec.CommandContext(ctx,"rclone","cat","--",m.Path)
  h:=sha256.New()
  count:=&counter{w:h}

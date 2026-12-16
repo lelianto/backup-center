@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"syscall"
 	"time"
 )
 
@@ -63,6 +64,9 @@ func run() error {
 	}
 	if mode == "backup" {
 		return runBackup(os.Args[2:])
+	}
+	if mode == "check-config" {
+		return runCheckConfig(os.Args[2:])
 	}
 	if mode == "serve" {
 		return serve()
@@ -159,18 +163,33 @@ func runRecovery(mode string) error {
 	manifest := fs.String("manifest", "", "trusted local manifest")
 	identity := fs.String("identity", "", "age identity file")
 	output := fs.String("output", "", "new local dump")
+	var id string
+	if mode == "restore-archive" {
+		fs.StringVar(&id, "id", "", "backup ID in DBRAFT_REMOTE, without .age")
+	}
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || *manifest == "" {
+	if mode == "verify" && (fs.NArg() != 0 || *manifest == "") {
 		return fmt.Errorf("use -manifest with a signed manifest; run dbraft %s -h", mode)
+	}
+	if mode == "restore-archive" && (fs.NArg() != 0 || (*manifest == "") == (id == "") || *identity == "" || *output == "") {
+		return errors.New("use either -id or -manifest with -identity and -output; run dbraft restore-archive -h")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if id != "" {
+		catalog := remote.Catalog{Destination: config.Env("REMOTE")}
+		r, err := catalog.Restore(ctx, id, *identity, *output)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(r)
 	}
 	m, err := remote.LoadManifest(*manifest)
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	if mode == "verify" {
 		return remote.Verify(ctx, m)
 	}

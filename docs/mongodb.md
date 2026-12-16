@@ -1,7 +1,14 @@
 # MongoDB adapter (experimental)
 Install compatible MongoDB Database Tools. Set DBRAFT_MONGO_CONFIG to a private 0600 YAML configuration file containing the MongoDB URI (with TLS enabled and certificate verification intact). Never commit the file.
-Run dbraft mongo -output archive.gz for a local plaintext compressed archive, or dbraft remote-mongo -name unique.age for encrypted remote backup. Existing age, manifest and remote configuration is required.
+Run `dbraft mongo -output archive.gz` for a local plaintext compressed archive, or `dbraft backup -source mongo` for an encrypted remote backup. The remote command requires the usual age, manifest, and rclone configuration. Save the `ID` from its JSON output.
 For worker mode set DBRAFT_SOURCE=mongo.
-Recover using restore-archive with the trusted authenticated manifest and offline age identity. Output is a compressed MongoDB archive, not a PostgreSQL dump. Validate against a disposable MongoDB using mongorestore --gzip --archive=archive.gz --dryRun. Do not use --drop against production.
-Opt-in integration test: set BACKUP_MONGO_INTEGRATION=1 and DBRAFT_MONGO_TEST_RESTORE_CONFIG to a separate disposable target config, then go test ./internal/mongo -run TestMongoIntegration.
-No oplog capture or point-in-time consistency guarantee for active writes; quiesce writes or use native snapshot/PITR for workloads requiring consistency. No live Atlas, full restore, or Google Drive test performed.
+
+```sh
+./dbraft restore-archive -id 'REPLACE_WITH_BACKUP_ID' \
+  -identity /secure/identity.txt -output /private/restore/archive.gz
+mongorestore --config /secure/disposable-target.yml --gzip --archive=/private/restore/archive.gz --stopOnError
+```
+
+Configure `disposable-target.yml` for a fresh MongoDB target and check representative documents after restoring. For the automated round trip, run `bash tests/mongo-restore-drill.sh` with `mongod`, `mongosh`, MongoDB Database Tools, age, rclone, OpenSSL, jq, and Python 3 on `PATH`. The drill uses synthetic data in a disposable loopback MongoDB instance, encrypts the backup into a local rclone remote, and compares restored documents in a separate database.
+
+The logical backup runs without oplog capture. Quiesce writes or use native snapshots or point-in-time recovery for workloads that require consistency across active writes.

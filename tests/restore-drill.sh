@@ -70,6 +70,15 @@ age-keygen -o "$fixture/identity" 2>"$fixture/age.log"
 export BACKUP_AGE_RECIPIENT="$(age-keygen -y "$fixture/identity")"
 (cd "$repo_dir" && go build -o "$fixture/dbraft" ./cmd/dbraft)
 manual_remote="drill:$fixture/manual"
+DBRAFT_REMOTE="$manual_remote" PGHOST="$fixture/no-database-socket" \
+  "$fixture/dbraft" check-config -source postgres
+[[ ! -e "$fixture/manual" ]]
+if DBRAFT_REMOTE="dbraft-drill-unconfigured:$fixture/manual" \
+  "$fixture/dbraft" check-config -source postgres >"$fixture/check.log" 2>&1; then
+  printf 'Configuration check accepted an unknown remote\n' >&2
+  exit 1
+fi
+grep -F 'remote missing from the rclone configuration' "$fixture/check.log" >/dev/null
 manual_result="$(DBRAFT_REMOTE="$manual_remote" DBRAFT_MANIFEST_KEY_FILE="$BACKUP_MANIFEST_KEY_FILE" \
   "$fixture/dbraft" backup -source postgres)"
 manual_name="$(jq -er --arg remote "$manual_remote/" '
@@ -77,10 +86,23 @@ manual_name="$(jq -er --arg remote "$manual_remote/" '
   select(test("^postgres-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}[.]age$"))
 ' <<<"$manual_result")"
 # Check that the command returns a matching manifest and can restore its pair.
-jq -e '.Manifest == (.Path + ".json") and .Bytes > 0' <<<"$manual_result" >/dev/null
+jq -e --arg name "$manual_name" '.ID == ($name | rtrimstr(".age")) and .Manifest == (.Path + ".json") and .Bytes > 0' \
+  <<<"$manual_result" >/dev/null
+chmod 0644 "$BACKUP_MANIFEST_KEY_FILE"
+if "$fixture/dbraft" restore-archive -manifest "$fixture/manual/$manual_name.json" \
+  -identity "$fixture/identity" -output "$fixture/manual.dump" >"$fixture/check.log" 2>&1; then
+  printf 'Restore accepted a publicly readable manifest key\n' >&2
+  exit 1
+fi
+grep -F 'private regular file' "$fixture/check.log" >/dev/null
+[[ ! -e "$fixture/manual.dump" ]]
+chmod 0600 "$BACKUP_MANIFEST_KEY_FILE"
 "$fixture/dbraft" restore-archive -manifest "$fixture/manual/$manual_name.json" \
   -identity "$fixture/identity" -output "$fixture/manual.dump" >/dev/null
 pg_restore --list "$fixture/manual.dump" | grep -F 'TABLE DATA public drill_rows' >/dev/null
+DBRAFT_REMOTE="$manual_remote" "$fixture/dbraft" restore-archive -id "${manual_name%.age}" \
+  -identity "$fixture/identity" -output "$fixture/by-id.dump" >/dev/null
+cmp "$fixture/manual.dump" "$fixture/by-id.dump"
 
 worker_url="http://$BACKUP_LISTEN_ADDR"
 delivery_auth="Authorization: Bearer $BACKUP_WORKER_TOKEN"
