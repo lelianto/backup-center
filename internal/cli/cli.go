@@ -74,6 +74,9 @@ func run() error {
 	if mode == "serve" {
 		return serve()
 	}
+	if mode == "check-schedule" {
+		return checkSchedule(os.Args[2:])
+	}
 	if mode == "verify" || mode == "restore-archive" {
 		return runRecovery(mode)
 	}
@@ -191,8 +194,10 @@ func runRecovery(mode string) error {
 	identity := fs.String("identity", "", "age identity file")
 	output := fs.String("output", "", "new local dump")
 	var id string
+	var native string
 	if mode == "restore-archive" {
 		fs.StringVar(&id, "id", "", "backup ID in DBRAFT_REMOTE, without .age")
+		fs.StringVar(&native, "native", "", "recover only the database archive: postgres or mongo")
 	}
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
@@ -212,7 +217,16 @@ func runRecovery(mode string) error {
 		}
 		return remote.Verify(ctx, m)
 	}
-	r, err := recoverArchive(ctx, id, *manifest, *identity, *output)
+	if native != "" && native != "postgres" && native != "mongo" {
+		return errors.New("-native must be postgres or mongo")
+	}
+	var r backup.Result
+	var err error
+	if native == "" {
+		r, err = recoverArchive(ctx, id, *manifest, *identity, *output)
+	} else {
+		r, err = recoverNativeArchive(ctx, id, *manifest, *identity, *output, native)
+	}
 	if err != nil {
 		return err
 	}

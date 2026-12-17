@@ -74,12 +74,34 @@ function publicRun(job: Job) {
 }
 
 export function workflowInventory() {
-  const connections = managedConnections().map(({id, name, provider, storage}) => ({id, name, provider, storageReady: !!storage}));
+  const connections = managedConnections().map(connection => {
+    const {id, name, provider, storage} = connection;
+    const metadata = providerMetadata(connection);
+    return {id, name, provider, storageReady: !!storage,
+      metadata: metadata && {ready: !!metadata.env, project: metadata.project}};
+  });
   const runs = readdirSync(root(), {withFileTypes: true})
     .filter(item => item.isDirectory() && idPattern.test(item.name) && existsSync(join(directory(item.name), "run.json")))
     .map(item => read(directory(item.name))).sort((a, b) => b.started.localeCompare(a.started))
     .slice(0, 30).map(publicRun);
   return {connections, runs};
+}
+
+function providerMetadata(connection: ManagedConnection) {
+  if (connection.provider === "mongo") return {kind: "mongodb", env: {}};
+  if (connection.provider === "supabase") {
+    const url = new URL(connection.url);
+    const ref = url.hostname.endsWith(".supabase.co") ? url.hostname.split(".")[1] : decodeURIComponent(url.username).split(".").at(-1);
+    const token = dbraftEnv("SUPABASE_API_TOKEN");
+    return {kind: "supabase", project: ref, env: ref && /^[a-z0-9]{20}$/.test(ref) && token
+      ? {DBRAFT_SUPABASE_PROJECT_REF: ref, DBRAFT_SUPABASE_API_TOKEN: token} : undefined};
+  }
+  if (connection.provider === "neon") {
+    const project = dbraftEnv("NEON_PROJECT_ID");
+    const key = dbraftEnv("NEON_API_KEY");
+    return {kind: "neon", project, env: project && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(project) && key
+      ? {DBRAFT_NEON_PROJECT_ID: project, DBRAFT_NEON_API_KEY: key} : undefined};
+  }
 }
 
 function endpoint(connection: ManagedConnection) {
@@ -117,6 +139,11 @@ function migrationConnections(body: Record<string, unknown>, source: ManagedConn
 function backupArgs(body: Record<string, unknown>, connection: ManagedConnection): string[] {
   const source = connection.provider === "neon" ? "postgres" : connection.provider;
   const args = ["backup", "-source", source];
+  if (body.metadata === true) {
+    const metadata = providerMetadata(connection);
+    if (!metadata?.env) throw new RequestError(409, "Provider metadata is unavailable for this connection. Check the host configuration.");
+    args.push("-metadata", metadata.kind);
+  }
   const mode = body.mode ?? "full";
   if (!["full", "selective", "schema-only", "data-only"].includes(String(mode))) {
     throw new RequestError(400, "Unknown backup mode.");
@@ -192,6 +219,8 @@ async function runCLI(args: string[], env: NodeJS.ProcessEnv, onStage: (stage: s
       else if (line.includes("reconciliation failed")) reason = "Reconciliation failed. The target transaction was rolled back.";
       else if (line.includes("drift check")) reason = "Database drift was detected. DBRaft kept the existing route.";
       else if (line.includes("not empty") || line.includes("target database must be empty")) reason = "Choose an empty target database.";
+      else if (line.includes("metadata requires mongosh")) reason = "DBRaft needs mongosh to collect MongoDB metadata.";
+      else if (line.includes("provider request failed")) reason = "DBRaft could not read provider inventory. Check the host credentials and project configuration.";
     });
     child.stdout.on("data", chunk => {
       output += chunk;
@@ -217,7 +246,13 @@ async function execute(dir: string, job: Job, backup?: string[]) {
     let args: string[];
     if (backup) {
       temp = await mkdtemp(join(tmpdir(), "dbraft-workflow-"));
-      env = await backupEnv(current(job.source), temp);
+      const source = current(job.source);
+      env = await backupEnv(source, temp);
+      if (backup.includes("-metadata")) {
+        const metadata = providerMetadata(source);
+        if (!metadata?.env) throw new RequestError(409, "Provider metadata configuration is unavailable.");
+        env = {...env, ...metadata.env};
+      }
       args = backup;
     } else {
       env = await migrationEnv(dir, job);

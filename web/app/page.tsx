@@ -6,6 +6,7 @@ import {toast, Toaster} from "sonner";
 import {Management} from "../components/management";
 import {Recovery} from "../components/recovery";
 import {Schedules} from "../components/schedules";
+import {NativeScheduleSettings} from "../components/native-schedule";
 import {Connections} from "../components/connections";
 import {PostgresWorkflows} from "../components/postgres-workflows";
 import {DashboardEmptyState} from "../components/dashboard-empty-state";
@@ -18,7 +19,7 @@ type DatabaseOption = {id: string; name: string; type: string; executionReady?: 
 const views = {
   overview: {label: "Overview", title: "Backup overview", description: "Review backup activity, storage usage, and worker alerts."},
   connections: {label: "Connections", title: "Database connections", description: "See which databases are supported and where each connection backs up."},
-  schedules: {label: "Schedules", title: "Backup schedules", description: "Manage and test automated backups through SendMQ."},
+  schedules: {label: "Schedules", title: "Backup schedules", description: "Configure a worker schedule or manage SendMQ deliveries."},
   recovery: {label: "Recovery", title: "Recovery", description: "Verify encrypted backups and prepare them for offline recovery."},
   backup: {label: "Backup", title: "Database backups", description: "Run encrypted backups with saved connections and track verification."},
   migration: {label: "Migration", title: "PostgreSQL migration", description: "Run a masked migration, review reconciliation, and manage cutover and rollback."},
@@ -181,7 +182,8 @@ export default function Page() {
   const workflow = view === "backup" || view === "migration";
   const selected = connections.find(item => item.id === database);
   const canRunBackup = view === "overview" && database && selected?.executionReady !== false;
-  const setup = view === "schedules" && selected?.scheduleReady === false ? "Scheduling" :
+  const nativeScheduling = /^managed-[a-f0-9-]{36}$/.test(database);
+  const setup = view === "schedules" && !nativeScheduling && selected?.scheduleReady === false ? "Scheduling" :
     (view === "overview" || view === "retention" || view === "recovery") && selected?.managementReady === false ? "Backup worker" : "";
   const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
   const SidebarIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
@@ -246,7 +248,10 @@ export default function Page() {
         </DashboardEmptyState></Card>}
         {view !== "connections" && !workflow && database && !setup && <div key={database}>
           {view === "overview" && <Management database={database} view="overview" historyVersion={historyVersion}/>}
-          {view === "schedules" && <Schedules database={database}/>}
+          {view === "schedules" && <div className="dashboard-stack">
+            {nativeScheduling && <NativeScheduleSettings database={database}/>}
+            {selected?.scheduleReady !== false && <Schedules database={database}/>}
+          </div>}
           {view === "recovery" && <Recovery database={database}/>}
           {view === "retention" && <Management database={database} view="retention" historyVersion={0}/>}
         </div>}

@@ -4,16 +4,20 @@ import {mkdir, mkdtemp, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {dbraftEnv} from "./env";
-import type {ManagedConnection} from "./managed-connections";
+import {getManagedConnection, managedConnections, managedEnabled, type ManagedConnection} from "./managed-connections";
 import {connectionEnv} from "./managed-tools";
 import {storageEnv} from "./managed-storage";
 import {RequestError} from "./request-error";
 
 type Running = {origin: string; stop: () => Promise<void>};
 type Slot = {revision: number; fingerprint: string; running: Promise<Running>};
-const processState = globalThis as typeof globalThis & {dbraftManagedWorkers?: Map<string, Slot>};
+const processState = globalThis as typeof globalThis & {
+  dbraftManagedWorkers?: Map<string, Slot>;
+  dbraftChangingWorkers?: Set<string>;
+  dbraftScheduleMonitor?: NodeJS.Timeout;
+};
 const workers = processState.dbraftManagedWorkers ??= new Map<string, Slot>();
-const changing = new Set<string>();
+const changing = processState.dbraftChangingWorkers ??= new Set<string>();
 
 export const dbraftBinary = () => dbraftEnv("LOCAL_BINARY") || "dbraft";
 
@@ -56,8 +60,12 @@ async function launch(connection: ManagedConnection, slot: Slot): Promise<Runnin
   const dir = await mkdtemp(join(tmpdir(), "dbraft-worker-"));
   try {
     const env = await backupEnv(connection, dir);
+    const schedule = connection.nativeSchedule;
     const child = spawn(dbraftBinary(), ["serve"], {env: {...env, DBRAFT_STATE_DIR: stateDir, DBRAFT_LISTEN_ADDR: "127.0.0.1:0",
       DBRAFT_WORKER_TOKEN: connection.workerToken, DBRAFT_MANAGEMENT_TOKEN: connection.managementToken, DBRAFT_SUPERVISED: "1",
+      DBRAFT_SCHEDULE_CRON: schedule?.kind === "cron" ? schedule.expression : undefined,
+      DBRAFT_SCHEDULE_TIMEZONE: schedule?.kind === "cron" ? schedule.timezone : undefined,
+      DBRAFT_SCHEDULE_INTERVAL: schedule?.kind === "interval" ? schedule.expression : undefined,
       DBRAFT_EPHEMERAL_DIR: dir}});
     child.stdin.on("error", () => {});
     child.stderr.resume();
@@ -86,8 +94,9 @@ async function launch(connection: ManagedConnection, slot: Slot): Promise<Runnin
 
 export async function managedWorkerOrigin(connection: ManagedConnection) {
   if (changing.has(connection.id)) throw new RequestError(409, "The worker configuration is being updated.");
+  connection = getManagedConnection(connection.id);
   const current = workers.get(connection.id);
-  const fingerprint = createHash("sha256").update(JSON.stringify([connection.url, connection.ca, connection.storage])).digest("hex");
+  const fingerprint = createHash("sha256").update(JSON.stringify([connection.url, connection.ca, connection.storage, connection.nativeSchedule])).digest("hex");
   if (current && current.fingerprint === fingerprint) {
     current.revision = Math.max(current.revision, connection.revision);
     return (await current.running).origin;
@@ -104,6 +113,25 @@ export async function managedWorkerOrigin(connection: ManagedConnection) {
     if (workers.get(connection.id) === slot) workers.delete(connection.id);
     throw error;
   }
+}
+
+export function startManagedSchedules() {
+  if (!managedEnabled() || processState.dbraftScheduleMonitor || process.env.NEXT_PHASE === "phase-production-build") return;
+  let busy = false;
+  async function poll() {
+    if (busy) return;
+    busy = true;
+    try {
+      await Promise.allSettled(managedConnections().filter(connection => connection.nativeSchedule && connection.storage)
+        .map(connection => managedWorkerOrigin(connection)));
+    } catch {
+      // Retry registry and worker startup failures on the next poll.
+    } finally {
+      busy = false;
+    }
+  }
+  processState.dbraftScheduleMonitor = setInterval(poll, 10_000).unref();
+  void poll();
 }
 
 export async function changeManagedWorker<T>(connection: ManagedConnection, update: () => T) {

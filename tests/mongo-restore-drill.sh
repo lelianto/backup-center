@@ -106,8 +106,9 @@ with zipfile.ZipFile(fixture / "recovered-metadata.zip") as bundle:
     assert "record_view" in inventory["views"]
     assert "measurements" in inventory["time_series_collections"]
     assert "mongodb://" not in json.dumps(data)
-    bundle.extract("database.archive.gz", fixture)
 PY
+"$dbraft" restore-archive -id "$metadata_id" -identity "$fixture/identity" \
+  -native mongo -output "$fixture/database.archive.gz" >/dev/null
 mongorestore --uri "$fixture_uri" --gzip --archive="$fixture/database.archive.gz" \
   --nsInclude 'drill_source.records' --nsFrom 'drill_source.*' --nsTo 'drill_metadata_target.*' \
   --stopOnError >"$fixture/metadata-restore.log" 2>&1 \

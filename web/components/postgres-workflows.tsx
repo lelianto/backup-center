@@ -9,7 +9,7 @@ import {databaseProviders, SupportedDatabases} from "./connection-directory";
 import {dashboardRequest, dangerButton, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
 type Kind = "backup" | "migration";
-type Connection = {id: string; name: string; provider: string; storageReady: boolean};
+type Connection = {id: string; name: string; provider: string; storageReady: boolean; metadata?: {ready: boolean; project?: string}};
 type Run = {
   id: string; kind: Kind; source: {id: string; name: string}; target?: {name: string}; scratch?: {name: string};
   started: string; state: "running" | "succeeded" | "failed"; stage: string; steps: string[];
@@ -117,7 +117,8 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
       const dumpMode = source.provider === "mongo" ? "full" : mode;
       const objects = dumpMode === "full" ? [] :
         String(form.get("objects") ?? "").split(",").map(value => value.trim()).filter(Boolean);
-      await submit({kind, source: source.id, mode: dumpMode, selector, objects, dependencies: form.has("dependencies")});
+      await submit({kind, source: source.id, mode: dumpMode, selector, objects,
+        dependencies: form.has("dependencies"), metadata: form.has("metadata")});
       return;
     }
     const file = form.get("policy");
@@ -151,7 +152,7 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
     </Card>}
     {!!providerConnections.length && <Card className="space-y-4">
       <h2 className="text-lg font-semibold">{providerName} {backup ? "backup" : "migration"}</h2>
-      <form key={provider} className="dashboard-form grid gap-4" onSubmit={start}>
+      <form key={`${provider}:${database}`} className="dashboard-form grid gap-4" onSubmit={start}>
         <div className="grid gap-1.5">
           <label htmlFor="workflow-source">Source connection</label>
           <Picker id="workflow-source" value={source?.id ?? ""} placeholder="Select a saved connection"
@@ -159,6 +160,13 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
         </div>
         {backup && source && !source.storageReady &&
           <p className="notice">Set up a destination for this connection in <a className="underline" href="#connections">Connections</a>.</p>}
+        {backup && source?.metadata && <div className="grid gap-1.5">
+          <label className="flex items-center gap-2"><input type="checkbox" name="metadata" disabled={!source.metadata.ready}/>
+            Include provider metadata</label>
+          <p className="text-sm text-raft-muted">{source.metadata.ready ?
+            (source.metadata.project ? `Inventory for ${source.metadata.project} is stored in the encrypted backup.` :
+              "Database inventory is stored in the encrypted backup.") : "Provider inventory requires API credentials configured on the DBRaft host."}</p>
+        </div>}
         {backup && source && source.provider !== "mongo" && <>
           <div className="grid gap-1.5">
             <label htmlFor="workflow-mode">Dump mode</label>

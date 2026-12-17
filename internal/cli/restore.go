@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lelianto/dbraft/internal/backup"
 	"github.com/lelianto/dbraft/internal/postgres"
 )
 
@@ -71,9 +72,13 @@ func runRestore(args []string) error {
 }
 
 func postgresDump(file *os.File) (io.ReadCloser, error) {
-	const invalid = "restore requires a PostgreSQL custom-format dump or a PostgreSQL metadata ZIP"
+	return nativeDump(file, "database.dump", "PGDMP")
+}
+
+func nativeDump(file *os.File, name, magic string) (io.ReadCloser, error) {
+	const invalid = "archive does not contain the expected native database dump"
 	raw := bufio.NewReader(file)
-	if prefix, err := raw.Peek(5); err == nil && string(prefix) == "PGDMP" {
+	if prefix, err := raw.Peek(len(magic)); err == nil && string(prefix) == magic {
 		return io.NopCloser(raw), nil
 	}
 	info, err := file.Stat()
@@ -88,7 +93,7 @@ func postgresDump(file *os.File) (io.ReadCloser, error) {
 	var hasMetadata bool
 	for _, entry := range archive.File {
 		switch entry.Name {
-		case "database.dump":
+		case name:
 			dump = entry
 		case "provider-metadata.json":
 			hasMetadata = true
@@ -102,7 +107,7 @@ func postgresDump(file *os.File) (io.ReadCloser, error) {
 		return nil, err
 	}
 	reader := bufio.NewReader(entry)
-	if prefix, err := reader.Peek(5); err != nil || string(prefix) != "PGDMP" {
+	if prefix, err := reader.Peek(len(magic)); err != nil || string(prefix) != magic {
 		_ = entry.Close()
 		return nil, errors.New(invalid)
 	}
@@ -110,4 +115,49 @@ func postgresDump(file *os.File) (io.ReadCloser, error) {
 		io.Reader
 		io.Closer
 	}{reader, entry}, nil
+}
+
+type nativeArchive struct{ path, name, magic string }
+
+func (s nativeArchive) Export(ctx context.Context, out io.Writer) error {
+	f, err := os.Open(s.path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	dump, err := nativeDump(f, s.name, s.magic)
+	if err != nil {
+		return err
+	}
+	defer dump.Close()
+	_, err = io.Copy(out, contextReader{ctx: ctx, reader: dump})
+	return err
+}
+
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
+}
+
+func recoverNativeArchive(ctx context.Context, id, manifest, identity, output, engine string) (backup.Result, error) {
+	dir, err := os.MkdirTemp("", "dbraft-native-*")
+	if err != nil {
+		return backup.Result{}, err
+	}
+	defer os.RemoveAll(dir)
+	archive := nativeArchive{path: filepath.Join(dir, "archive"), name: "database.dump", magic: "PGDMP"}
+	if engine == "mongo" {
+		archive.name, archive.magic = "database.archive.gz", "\x1f\x8b\x08"
+	}
+	if _, err := recoverArchive(ctx, id, manifest, identity, archive.path); err != nil {
+		return backup.Result{}, err
+	}
+	return backup.Run(ctx, archive, output)
 }
