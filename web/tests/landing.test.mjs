@@ -15,7 +15,7 @@ test("public landing leaves the dashboard and connection data protected", {timeo
   const origin = `http://127.0.0.1:${port}`;
   const password = "landing-test-password-do-not-use-elsewhere";
   const next = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(port)], {
-    env: {...process.env, DBRAFT_PUBLIC_LANDING: "1", DBRAFT_DASHBOARD_ORIGIN: origin, DBRAFT_DASHBOARD_PASSWORD: password},
+    env: {...process.env, DBRAFT_PUBLIC_LANDING: "1", DBRAFT_GOOGLE_SESSION: "1", DBRAFT_DASHBOARD_ORIGIN: origin, DBRAFT_DASHBOARD_PASSWORD: password},
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -52,7 +52,9 @@ test("public landing leaves the dashboard and connection data protected", {timeo
     assert.equal(privatePage.status, 401, path);
   }
   const authorized = {Authorization: "Basic " + Buffer.from("admin:" + password).toString("base64")};
-  assert.equal((await fetch(origin + "/dashboard", {headers: authorized})).status, 200);
+  const dashboard = await fetch(origin + "/dashboard", {headers: authorized});
+  assert.equal(dashboard.status, 200);
+  assert.match(await dashboard.text(), /href="\/oauth2\/sign_out\?rd=\/"[^>]+aria-label="Log out"/);
 
   if (process.env.DBRAFT_BROWSER_TEST === "1") {
     const {chromium} = await import("playwright");
