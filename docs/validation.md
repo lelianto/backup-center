@@ -26,11 +26,23 @@ Data sintetis. Remote Google Drive memakai OAuth client dengan scope `drive.file
 | 2026-12-16 | MongoDB lokal + dashboard | Backup terenkripsi ke storage lokal, restore ke database terpisah | Lulus, 2 dokumen cocok | - | Uji staging |
 | 2026-12-16 | SendMQ + worker + Drive | Trial dan satu jadwal otomatis lewat proxy HTTPS, restore ke Neon terpisah | Lulus, 2 baris cocok | Restore 10,9 dtk | Key Console belum punya scope jadwal; jadwal dashboard dengan SendMQ nyata belum diuji |
 
+## Bukti end-to-end produksi & live 17 Desember 2026
+
+Data sintetis pada akun dan resource sekali pakai yang seluruhnya dibersihkan setelah uji. Detail uji Plan 1 dan Plan 2 tersedia di [validation-plan-1-2.md](validation-plan-1-2.md).
+
+| Tanggal | Provider / jalur | Skenario | Hasil | Catatan |
+| --- | --- | --- | --- | --- |
+| 2026-12-17 | Produksi `dbraft.com` (2 Personal Google Workspaces) + Neon PostgreSQL + AWS S3 (`ap-southeast-2`) | Onboarding koneksi TLS, generasi kunci `age`, penyimpanan S3 dengan kredensial STS terbatas per prefix, export lokal `PGDMP`, backup manual & workflow, tampilan manajemen live (`history`, `storage`, `alerts`, `retention-dry-run`), verifikasi manifest HMAC+SHA-256, unduh terdekripsi, dan restore ke database kosong di kedua workspace | Lulus; seluruh baris sumber cocok via SQL di kedua database target; pemeriksaan langsung bucket S3 hanya menemukan objek terenkripsi (`age-encryption.org/v1`) dan manifest `.age.json` | Seluruh resource AWS S3/IAM dan DB/role Neon dihapus; uji `check` pasca-cleanup gagal tertutup (`422`) |
+| 2026-12-17 | Produksi `dbraft.com` + Neon + AWS S3 | Penjadwalan berkala bawaan (`native-schedule` interval `20s`) berjalan paralel di dua workspace sekaligus | Lulus; kedua worker memicu backup otomatis (`Trigger: "local_schedule"`) ke prefix S3 masing-masing, lalu keduanya dimatikan bersih (`schedule: null`) | Worker loopback per koneksi terisolasi |
+| 2026-12-17 | Produksi `dbraft.com` + Neon | Migrasi PostgreSQL bermasking (`strictPII: true`, masking kolom `email`) + siklus rute libpq `initialize` -> `cutover` -> `rollback` | Lulus (`reconciled: true`); kueri SQL pada target memastikan data utuh dan email termasking deterministik (`@masked.invalid`) tanpa kebocoran nilai asal | Service file terisolasi di direktori workspace akun terkait |
+| 2026-12-17 | Produksi `dbraft.com` (audit isolasi lintas akun dua arah saat worker & jadwal aktif) | Akses lintas akun Akun 2 -> Akun 1 (11 endpoint termasuk cross-target restore & workflow) dan Akun 1 -> Akun 2 (13 endpoint termasuk cross-target restore) | Lulus; seluruh endpoint lintas akun mengembalikan `404` dan nol kebocoran di daftar koneksi, history, workflow, maupun recovery | Integrasi single-host (Google Drive OAuth, SendMQ, External Alerts) sengaja dinonaktifkan pada mode Google Workspaces |
+| 2026-12-17 | Live Neon PostgreSQL 17 & Supabase PostgreSQL 17 (Session pooler port 5432) | Backup selektif, restore ke database kosong, penolakan target berisi, checkpoint resume, migrasi bermasking, serta cutover & rollback libpq | Lulus pada Neon dan Supabase | Detail lengkap di [validation-plan-1-2.md](validation-plan-1-2.md) |
+
 ## Belum teruji
 
-- Backup dari sumber Supabase hosted dan `pg_restore` langsung ke Supabase.
+- `pg_restore` langsung (direct connection) ke Supabase (jalur Session pooler port 5432 dan SQL Editor sudah teruji).
 - Jadwal dashboard dengan SendMQ nyata ber-scope `schedules:read` dan `schedules:write`.
 - Uji live AWS RDS/Aurora, MongoDB Atlas, dan Cloud SQL/Azure.
-- Backup ke AWS S3 nyata dan validasi Object Lock.
+- Validasi S3 Object Lock (`COMPLIANCE`/`GOVERNANCE`) terhadap penghapusan objek sebelum masa retensi berakhir (backup/verifikasi/restore AWS S3 nyata sudah lulus pada 2026-12-17).
 - Backup ke R2, B2, MinIO, GCS, atau Azure Blob.
-- Worker hasil deployment AWS dan EventBridge Scheduler.
+- Worker hasil deployment AWS (`deploy/aws/`) dan EventBridge Scheduler.
