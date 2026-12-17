@@ -4,13 +4,59 @@
 
 <p align="center"><strong>Back up on your terms.</strong></p>
 
-DBRaft is an open-source database backup CLI and dashboard for your own infrastructure. Connect a database, download a local export, or send an encrypted backup to remote storage and recover it by backup ID.
+DBRaft is an open-source, self-hosted database backup, recovery, and PostgreSQL migration platform. Connect a database over verified TLS, export locally or upload `age`-encrypted archives with HMAC-SHA256 signed manifests to S3-compatible storage, Google Drive, or `rclone`, verify integrity before recovery, and restore into an empty target database.
 
-[Discussions](https://github.com/lelianto/dbraft/discussions) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/roadmap.md)
+[Features & Code Map](#feature-matrix-code-dashboard-and-proof) · [Dashboard Map](#dashboard-navigation-map) · [Validation & Proof](#validation-and-proof) · [Documentation Index](#documentation-index) · [Roadmap](docs/roadmap.md) · [Discussions](https://github.com/lelianto/dbraft/discussions)
 
-## Install and run a first export
+---
 
-Install with `go install github.com/lelianto/dbraft/cmd/dbraft@latest`, or use the [copy-and-paste installation guide](docs/installation.md) to download and verify the prebuilt CLI for Linux or macOS. The quickstart below builds from the checkout and imports a synthetic file without a database server.
+## Why DBRaft?
+
+- **Encrypted by default for remote storage.** Every remote upload is `age`-encrypted before leaving the host, read back to verify size and SHA-256, and paired with an HMAC-SHA256 signed manifest.
+- **Fail-closed safety.** Never overwrites existing backup files, refuses populated restore targets, enforces TLS verification, and isolates each managed connection and Google workspace.
+- **CLI + Web Dashboard + Loopback Workers.** Use the single Go binary directly on Linux/macOS or operate managed connections, schedules, recovery, and masked PostgreSQL migrations from the Next.js dashboard.
+
+---
+
+## Feature Matrix: Code, Dashboard, and Proof
+
+Every implemented capability is mapped directly to its dashboard screen, source code, and verification evidence.
+
+| Feature | Where in Dashboard | Where in Code | Proof / Evidence |
+| --- | --- | --- | --- |
+| **Database connections & TLS onboarding** (PostgreSQL, Neon, Supabase, MongoDB; plus SQLite & MySQL/MariaDB in CLI/worker) | **Connections** (`#connections` → *Supported databases*, *Saved connections*, *Edit credentials*) | [internal/postgres/](internal/postgres/), [internal/mongo/](internal/mongo/), [internal/mysql/](internal/mysql/), [internal/sqlite/](internal/sqlite/), [connections API](web/app/api/connections/route.ts), [connections.tsx](web/components/connections.tsx) | `go test -race ./...`, live CI for SQLite/MySQL/MariaDB, live Neon/Supabase/MongoDB checks ([docs/validation.md](docs/validation.md)) |
+| **Encrypted remote backup storage** (`age` + HMAC-SHA256 signed manifests; AWS S3 / S3-compatible, Google Drive OAuth, host `rclone`) | **Connections** (`#connections` → *Manage* → *Backup storage*) | [internal/remote/](internal/remote/), [internal/storage/](internal/storage/), [storage API](web/app/api/connections/storage/), [connection-setup.tsx](web/components/connection-setup.tsx) | Live production AWS S3 E2E on `dbraft.com` (verified `age-encryption.org/v1` ciphertext, zero plaintext) & live Google Drive drill ([docs/validation.md](docs/validation.md)) |
+| **Local exports, manual backups & selective PostgreSQL workflows** (`full`, `schema-only`, `data-only`, `selective` with dependency discovery, provider metadata) | **Overview** (`#overview` → *Run backup*), **Backup** (`#backup`), **Connections** (`#connections` → *Backup tools* → local dump export) | [internal/backup/](internal/backup/), [logical.go](internal/postgres/logical.go), [dependencies.go](internal/postgres/dependencies.go), [provider_metadata.go](internal/cli/provider_metadata.go), [backup API](web/app/api/backup/route.ts), [workflows API](web/app/api/workflows/route.ts), [postgres-workflows.tsx](web/components/postgres-workflows.tsx) | `tests/restore-drill.sh`, `tests/mongo-restore-drill.sh`, live production backup & export on `dbraft.com` ([docs/validation-plan-1-2.md](docs/validation-plan-1-2.md)) |
+| **Manifest verification, decrypted download & empty-target restore** (single-transaction PostgreSQL restore, MongoDB restore, offline CLI recovery) | **Recovery** (`#recovery` → verify & download manifest), **Connections** (`#connections` → *Backup tools* → verify, download decrypted dump, restore) | [recovery.go](internal/remote/recovery.go), [signature.go](internal/remote/signature.go), [restore_empty.go](internal/postgres/restore_empty.go), [recovery API](web/app/api/recovery/route.ts), [operations API](web/app/api/connections/operations/route.ts), [recovery.tsx](web/components/recovery.tsx), [connection-tools.tsx](web/components/connection-tools.tsx) | Live production S3 + Neon restore on `dbraft.com` (both workspaces verified row-for-row via SQL) & CLI Drive drills ([docs/validation.md](docs/validation.md)) |
+| **Built-in worker scheduling & SendMQ delivery** (`dbraft serve` cron with IANA timezone & Go intervals, SendMQ trial-gated schedules, idempotency, restart reconciliation) | **Schedules** (`#schedules` → *Worker schedule* & *SendMQ schedules*) | [internal/scheduler/](internal/scheduler/), [internal/worker/](internal/worker/), [native-schedule API](web/app/api/connections/native-schedule/route.ts), [schedules API](web/app/api/schedules/route.ts), [native-schedule.tsx](web/components/native-schedule.tsx), [schedules.tsx](web/components/schedules.tsx) | Concurrent production `20s` interval schedules across 2 workspaces on `dbraft.com`, `tests/restore-drill.sh`, `tests/trigger-proxy.sh` ([docs/validation.md](docs/validation.md)) |
+| **Masked PostgreSQL migration, checkpoint resume & libpq cutover/rollback** (scratch DB masking, `strictPII`, pre-commit reconciliation, drift-checked cutover & rollback) | **Migration** (`#migration`) | [internal/portability/](internal/portability/), [migrate.go](internal/cli/migrate.go), [workflows.ts](web/lib/workflows.ts), [workflows API](web/app/api/workflows/route.ts), [postgres-workflows.tsx](web/components/postgres-workflows.tsx) | Live production masked migration + `initialize` → `cutover` → `rollback` on `dbraft.com` (verified deterministic `@masked.invalid` emails in Neon) + P1/P2 regression drills ([docs/validation-plan-1-2.md](docs/validation-plan-1-2.md)) |
+| **Retention policy & webhook alerts** (dry-run preview, explicit `DELETE` confirmation, failed/stalled/overdue alerts) | **Retention** (`#retention`), **Overview** (`#overview`), **Connections** (`#connections` → *External backup alerts*) | [internal/retention/](internal/retention/), [management.go](internal/worker/management.go), [manage API](web/app/api/manage/route.ts), [notifications API](web/app/api/connections/notifications/route.ts), [management.tsx](web/components/management.tsx), [connection-alerts.tsx](web/components/connection-alerts.tsx) | [plan_test.go](internal/retention/plan_test.go), [management.test.mjs](web/tests/management.test.mjs), live worker `history`/`storage`/`alerts`/`retention-dry-run` on `dbraft.com` |
+| **Personal Google Workspaces & worker isolation** (verified Google OIDC ID token, per-subject workspace state, encrypted credentials at rest, loopback-only worker per connection) | `/dashboard` (authenticated workspace + **Log out** in top bar), `/` (public landing when `DBRAFT_PUBLIC_LANDING=1`) | [google-workspace-auth.ts](web/lib/google-workspace-auth.ts), [workspace-context.ts](web/lib/workspace-context.ts), [managed-connections.ts](web/lib/managed-connections.ts), [managed-worker.ts](web/lib/managed-worker.ts), [proxy.ts](web/proxy.ts) | [workspaces.test.mjs](web/tests/workspaces.test.mjs) + live two-account bidirectional production isolation audit on `dbraft.com` (11/11 and 13/13 cross-account routes returned `404`; post-cleanup check failed closed with `422`) |
+| **Manifest key rotation keyring** (sign with active key ID, verify older archives with retired keys) | CLI & Worker (`DBRAFT_MANIFEST_KEYRING_FILE`) | [signature.go](internal/remote/signature.go), [signature_test.go](internal/remote/signature_test.go) | Unit & signature tests in `go test -race ./...` ([docs/key-rotation.md](docs/key-rotation.md)) |
+| **CLI ecosystem, ODRS v1 & SDK helpers** (`check-config`, `adapters`, `scope`, `migrate-check`, `iac`, `odrs-spec`, `mcp-check`) | CLI only | [cli.go](internal/cli/cli.go), [roadmap_commands.go](internal/cli/roadmap_commands.go), [pkg/odrs/](pkg/odrs/), [pkg/sdk/v1/](pkg/sdk/v1/), [internal/ecosystem/](internal/ecosystem/) | [roadmap_commands_test.go](internal/cli/roadmap_commands_test.go), [odrs_test.go](pkg/odrs/odrs_test.go), [sdk_test.go](pkg/sdk/v1/sdk_test.go) |
+
+---
+
+## Supported Databases
+
+| Source | CLI local command | Dashboard support | Native restore tool | Live validation status |
+| --- | --- | --- | --- | --- |
+| [PostgreSQL](docs/postgresql.md) | `dbraft postgres -output backups/postgres.dump` | Connections, Backup, Migration, Schedules, Recovery | `pg_restore` | Verified (CI drill + live Plan 1–2) |
+| [Neon PostgreSQL](docs/postgresql.md) | `dbraft postgres -output backups/neon.dump` | Connections, Backup, Migration, Schedules, Recovery | `pg_restore` (direct endpoint, TLS `verify-full`) | Verified (live production E2E on `dbraft.com` + live Drive & Plan 1–2 drills) |
+| [Supabase PostgreSQL](docs/postgresql.md) | `dbraft supabase -output backups/supabase.dump` | Connections, Backup, Migration, Schedules, Recovery | `pg_restore` / SQL Editor | Verified via Session pooler (live Plan 1–2 drill + Drive SQL Editor restore) |
+| [MongoDB](docs/mongodb.md) | `dbraft mongo -output backups/mongo.archive.gz` | Connections, Backup, Schedules, Recovery | `mongorestore --gzip` | Verified (local TLS instance + Drive CLI drill + staging dashboard) |
+| [SQLite](docs/sqlite.md) | `dbraft sqlite -output backups/sqlite.db` | CLI & worker | `sqlite3 .restore` | Verified (automated live CI with concurrent writes) |
+| [MySQL and MariaDB](docs/mysql.md) | `dbraft mysql -output backups/mysql.sql` (`mariadb` also supported) | CLI & worker | `mysql` / `mariadb` | Verified (automated live TLS CI for MySQL 8.4 & MariaDB 11.4) |
+
+Recover each archive with a compatible database engine. See [docs/validation.md](docs/validation.md) for dated logs and remaining untested managed services.
+
+---
+
+## Quickstart
+
+### 1. Install and run a first CLI export
+
+Install with `go install github.com/lelianto/dbraft/cmd/dbraft@latest` or follow the [installation guide](docs/installation.md) for prebuilt Linux/macOS binaries and native database tool prerequisites. The quickstart below builds from source and runs a synthetic import with no database required:
 
 ```sh
 go build -o dbraft ./cmd/dbraft
@@ -19,40 +65,35 @@ printf 'id,value\n1,example\n' > backups/example.csv
 ./dbraft import -input backups/example.csv -output backups/example.backup
 ```
 
-The command prints the path, size, and SHA-256 of the new file as JSON. Pick a new output filename for each run. See the [installation guide](docs/installation.md) for database tools and release compatibility.
+The command prints `Path`, `Bytes`, and `SHA256` as JSON and refuses to overwrite an existing output file.
 
-## Why DBRaft?
+### 2. Encrypted remote backup & recovery (CLI)
 
-- **Own your backups.** Run the export on infrastructure you control and choose where to write the file.
-- **Choose your storage.** Download a local export or send age-encrypted backups to Google Drive, S3-compatible storage, or a configured rclone remote.
-- **Run it anywhere.** Use the CLI on a compatible Linux or macOS machine with your database client tools. The dashboard can manage connections, scheduled backups, and recovery.
+Configure `DBRAFT_REMOTE`, `DBRAFT_AGE_RECIPIENT`, and `DBRAFT_MANIFEST_KEY_FILE` (mode `0400`/`0600`), keeping a separate offline copy of the private `age` identity and manifest key. See [Google Drive setup](docs/remote.md), [configuration](docs/configuration.md), and [CLI reference](docs/cli-reference.md).
 
-## Supported databases
+```sh
+# Validate tools, keys, and remote configuration
+./dbraft check-config -source postgres
 
-| Source | Local command | Restore tool |
-| --- | --- | --- |
-| [PostgreSQL](docs/postgresql.md) | `dbraft postgres -output backups/postgres.dump` | `pg_restore` for the custom-format logical archive |
-| [Neon PostgreSQL](docs/postgresql.md) | `dbraft postgres -output backups/neon.dump` | `pg_restore` over a direct PostgreSQL connection |
-| [Supabase PostgreSQL](docs/postgresql.md) | `dbraft supabase -output backups/supabase.dump` | `pg_restore` for the accessible PostgreSQL objects in the archive |
-| [MongoDB](docs/mongodb.md) | `dbraft mongo -output backups/mongo.archive.gz` | `mongorestore --gzip` for the compressed archive |
-| [SQLite](docs/sqlite.md) | `dbraft sqlite -output backups/sqlite.db` | `sqlite3` restore into a new database file |
-| [MySQL and MariaDB](docs/mysql.md) | `dbraft mysql -output backups/mysql.sql` | `mysql` or `mariadb` client for the SQL dump |
+# Export, encrypt with age, verify ciphertext read-back, and upload signed manifest
+./dbraft backup -source postgres
 
-Recover each archive with a compatible database engine. Moving data between database engines requires a separate migration. Other engines currently require their own backup and restore tooling. [Live restore results for SQLite, MySQL, and MariaDB](docs/validation.md#uji-live-otomatis)
+# Recover by backup ID (or -manifest /path/to/manifest.json) to a new local file
+umask 077
+restore_dir="$(mktemp -d)"
+./dbraft restore-archive -id 'REPLACE_WITH_BACKUP_ID' \
+  -identity /secure/identity.txt -output "$restore_dir/recovered.dump"
 
-## Plan 1 and Plan 2 validation
+# Or restore a PostgreSQL archive directly into an existing empty target database
+./dbraft restore -id 'REPLACE_WITH_BACKUP_ID' \
+  -identity /secure/identity.txt -target-db restore_target
+```
 
-| Plan | Workflows exercised with synthetic data |
-| --- | --- |
-| Plan 1 — Backup and recovery | PostgreSQL selective export with dependency checks, encrypted backup to a local rclone remote, restore into an empty PostgreSQL database, and cron and interval backups restored from that remote. The drills also cover Supabase and Neon metadata via mock HTTP APIs and MongoDB metadata plus native restore using a local MongoDB instance. |
-| Plan 2 — PostgreSQL migration | Export and verification, masking in scratch databases, transactional restore and reconciliation, resume after interruption, and libpq service-file cutover and rollback. Regression cases cover cascade and trigger side effects during masking and changed view definitions before rollback. |
+Use `-source supabase`, `mongo`, `sqlite`, `mysql`, or `mariadb` for other engines. See [docs/recovery.md](docs/recovery.md) for engine-specific restore commands.
 
-Live Neon and Supabase PostgreSQL were also tested with synthetic data for selective backup, restore, checkpoint resume, and libpq cutover and rollback. See the [validation report](docs/validation-plan-1-2.md) for commands, versions, assertions, and coverage limits. See the [PostgreSQL migration guide](docs/postgresql-migration.md) for target and cutover requirements.
+### 3. Run the dashboard locally
 
-
-## Run the dashboard locally
-
-Install Node 22.13 or later and the backup tools for the databases you want to connect. From the repository root, build the worker and create private dashboard state. Use the same managed key on later runs to read saved connections.
+Install Node 22.13+ and the native client tools for the databases you connect (`psql`/`pg_dump`/`pg_restore`, `mongosh`/`mongodump`/`mongorestore`, `age`, `age-keygen`, `rclone`).
 
 ```sh
 go build -o dbraft ./cmd/dbraft
@@ -71,218 +112,129 @@ npm run build
 npm run start -- --hostname 127.0.0.1 --port 3000
 ```
 
-Open [the local Connections page](http://127.0.0.1:3000/#connections) and sign in as `admin` with the password in the private state directory. Use HTTPS and restrict access in deployments. [Step-by-step database and Google Drive onboarding (Bahasa Indonesia)](docs/dashboard-onboarding.md) · [Server settings](docs/dashboard.md)
+Open [http://127.0.0.1:3000/#connections](http://127.0.0.1:3000/#connections) and sign in as `admin` using the password in `$DBRAFT_MANAGEMENT_STATE_DIR/dashboard-password`. Use **Color theme** in the top bar for **System**, **Light**, or **Dark** mode.
 
-Use **Color theme** in the top bar to select **System**, **Light**, or **Dark**. Dark mode uses a pure black background and sidebar, charcoal panels, and mint actions. The dashboard saves the choice in your browser.
+- [Panduan onboarding database & Google Drive (Bahasa Indonesia)](docs/dashboard-onboarding.md)
+- [Dashboard server settings & Personal Google Workspaces](docs/dashboard.md)
 
-From an empty dashboard, choose **Start setup**. The **Backup setup guide** in **Connections** walks through a database connection, a backup destination, and the first encrypted backup and verification. After verification, open **Schedules** to set up recurring runs.
+---
 
-| Dashboard area | Available operations |
-| --- | --- |
-| **Connections** | Browse supported Neon, Supabase, PostgreSQL, and MongoDB providers. The saved connections table maps each source to its backup provider and folder. Open **Manage** to rotate credentials, set up storage, or add a separate destination for the same source. |
-| **Backup storage** | Connect Google Drive through OAuth, configure S3-compatible storage, or select an existing rclone remote. Enter an age recipient or generate an age identity and download it for safekeeping. |
-| **Overview and Schedules** | See the selected connection's destination and the combined size of its encrypted archives and manifests. Provider or disk quota appears separately when available. Run a backup with an optional execution ID and timeout. Connect a scoped SendMQ key, create a paused schedule, run a trial, activate after the worker succeeds, pause, or cancel. |
-| **Backup tools and Recovery** | Check the configuration, download a database dump, copy an existing dump entirely in the browser, verify a recovery point or local manifest, download a decrypted dump, or restore into a separate empty managed database. |
-| **Backup** | Choose a provider and use its saved source and destination for an encrypted backup. Choose full or selective PostgreSQL scope and follow progress through export, upload, and verification. |
-| **Migration** | Choose a source provider and use three saved PostgreSQL connections for source, empty target, and isolated scratch. Upload a masking policy, monitor reconciliation, resume a checkpoint, and confirm libpq cutover or rollback. |
-| **Retention and alerts** | Set a retention policy, preview eligible backups, and explicitly confirm deletion. Configure and test an HTTPS webhook for failures, stalled workers, and overdue scheduled backups. |
+## Dashboard Navigation Map
 
-In Backup, hosted connections and MongoDB offer provider metadata when configured. In Schedules, choose a managed connection to configure the local worker with cron or an interval and inspect recent backup runs. [Metadata and worker schedule setup](docs/dashboard.md#backup-metadata-and-worker-schedules)
+In self-hosted mode, views live at `/#<view>`. When `DBRAFT_PUBLIC_LANDING=1` or `DBRAFT_GOOGLE_WORKSPACES=1` is enabled (as on `dbraft.com`), the public landing page is served at `/` and the authenticated dashboard lives at `/dashboard#<view>`.
 
-Managed connection credentials are encrypted at rest. Each managed connection uses a loopback-only worker and a dedicated storage prefix. Keep the dashboard and worker management routes private. Use the delivery-only proxy for SendMQ and keep its delivery credential separate from management access. Never commit a database URL containing a password, a dump, OAuth tokens, or an encryption key. [Worker isolation](docs/isolation.md) · [Managed SendMQ proxy](deploy/managed-trigger.caddy)
+| Sidebar View | Route Hash | What You Can Do | Backing Component & API |
+| --- | --- | --- | --- |
+| **Overview** | `#overview` | Inspect backup history, encrypted storage bytes/quota, worker alerts, and trigger **Run backup** (with optional execution ID & timeout). | [management.tsx](web/components/management.tsx), [dashboard.tsx](web/components/dashboard.tsx), `/api/manage`, `/api/backup` |
+| **Connections** | `#connections` | Follow **Backup setup guide**, connect Neon/Supabase/PostgreSQL/MongoDB over verified TLS, rotate credentials, add extra destinations, configure **Backup storage** (AWS S3 / Google Drive / `rclone` + `age` keygen), run **Backup tools** (config check, local dump export, browser dump copy, manifest verify, decrypted download, restore to empty DB), and configure **External backup alerts**. | [connections.tsx](web/components/connections.tsx), [connection-setup.tsx](web/components/connection-setup.tsx), [connection-tools.tsx](web/components/connection-tools.tsx), [connection-alerts.tsx](web/components/connection-alerts.tsx), `/api/connections/*` |
+| **Schedules** | `#schedules` | Configure built-in **Worker schedule** (Go interval or cron + IANA timezone) and inspect recent `local_schedule` runs; or manage SendMQ schedules (trial, activate after worker succeeds, pause, cancel). | [native-schedule.tsx](web/components/native-schedule.tsx), [schedules.tsx](web/components/schedules.tsx), `/api/connections/native-schedule`, `/api/schedules` |
+| **Recovery** | `#recovery` | List remote encrypted backups, verify HMAC-SHA256 manifests and ciphertext integrity, download verified `.age.json` manifests, and open Google Drive folders. | [recovery.tsx](web/components/recovery.tsx), `/api/recovery` |
+| **Backup** | `#backup` | Run full or selective PostgreSQL encrypted backups (`schema-only`, `data-only`, `selective`, dependency discovery, optional provider metadata) and monitor `export` → `upload` → `verify` stages. | [postgres-workflows.tsx](web/components/postgres-workflows.tsx), `/api/workflows` |
+| **Migration** | `#migration` | Run masked PostgreSQL migrations using saved source, empty target, and scratch connections; upload JSON masking policy; track reconciliation; resume checkpoints; and execute `initialize` → `cutover` → `rollback` on the libpq service file. | [postgres-workflows.tsx](web/components/postgres-workflows.tsx), `/api/workflows` |
+| **Retention** | `#retention` | Save minimum-keep and max-age rules, preview eligible verified backups (dry-run), and delete only after explicit selection and typing `DELETE`. | [management.tsx](web/components/management.tsx), `/api/manage` |
 
-For restore from shared Google Drive storage, select the source connection first. Each managed connection has its own archive folder. Then choose a separate, empty target using the same database engine and confirm the target database name. PostgreSQL, Neon, and Supabase targets must be compatible with the archived PostgreSQL objects. Keep protected copies of the dashboard state directory, its managed key, and your age identity so you can recover the connection settings and decrypt the backups. [Recovery guide](docs/recovery.md)
+> **Deployment mode note (Personal Google Workspaces on `dbraft.com`):** When `DBRAFT_GOOGLE_WORKSPACES=1` is active, each verified Google account receives an isolated workspace directory (`workspaces/<subject-hash>`). Connections use public IPv4 PostgreSQL or MongoDB Atlas SRV endpoints with public TLS certificates and per-connection AWS S3 or Google Drive credentials. Host-level integrations (`rclone` host config, SendMQ managed trigger `DBRAFT_MANAGED_TRIGGER_ORIGIN`, external alert webhooks `DBRAFT_ALERT_HOSTS`, and custom S3 endpoints) are intentionally disabled by [web/lib/env.ts](web/lib/env.ts) in this mode.
 
-### Dashboard preview
-
-These previews show the connection catalog and a verified recovery point using synthetic backup data.
+### Dashboard Previews
 
 ![DBRaft supported providers and saved connections with backup destinations](assets/dashboard/connections.png)
 
 ![DBRaft verified recovery point and signed manifest download](assets/dashboard/recovery.png)
 
-## Configuration and usage
+---
 
-Choose the database settings and client tools for your source. Use the [configuration guide](docs/configuration.md) for TLS, credential files, and migration from older installations. Local commands write plaintext files, including compressed MongoDB archives. Use a private local directory.
+## Validation and Proof
 
-See the [CLI reference](docs/cli-reference.md) for flags and JSON output fields.
+All evidence logs are maintained in [docs/validation.md](docs/validation.md) and [docs/validation-plan-1-2.md](docs/validation-plan-1-2.md).
 
-## Back up to Google Drive
+### Live Production & Staging Proof Summary
 
-Set up rclone with a Google Drive OAuth client and use a dedicated folder for each database. On the backup host, set `DBRAFT_REMOTE`, `DBRAFT_AGE_RECIPIENT`, and `DBRAFT_MANIFEST_KEY_FILE`. Keep the manifest key at mode `0400` or `0600` and store a protected copy of the private age identity separately. [Google Drive setup](docs/remote.md)
-
-```sh
-export DBRAFT_REMOTE='gdrive:dbraft/postgres'
-./dbraft check-config -source postgres
-./dbraft backup -source postgres
-```
-
-Use `-source supabase`, `-source mongo`, `-source sqlite`, `-source mysql`, or `-source mariadb` for the corresponding database and its own remote folder. `check-config` checks the local tools, key, age recipient, and rclone configuration. `backup` encrypts the export before upload, reads the ciphertext back to verify it, and uploads the signed manifest. Save the `ID` from the JSON output. `Path` and `Manifest` identify the `.age` archive and `.age.json` sidecar in Drive.
-
-## Restore from Google Drive
-
-On the recovery host, configure rclone with read access to the original Drive folder. Set `DBRAFT_REMOTE` to the same remote name and path used for the backup, and `DBRAFT_MANIFEST_KEY_FILE` to the matching HMAC key. Use the private age identity that corresponds to the original recipient.
-
-```sh
-umask 077
-restore_dir="$(mktemp -d)"
-./dbraft restore-archive -id 'REPLACE_WITH_BACKUP_ID' \
-  -identity /secure/identity.txt -output "$restore_dir/recovered.dump"
-```
-
-For older backups, use the archive filename without `.age` as the ID. With a trusted local manifest from the dashboard or an independent copy, use `-manifest /path/to/manifest.json` in place of `-id`. The CLI authenticates the manifest and checks the archive integrity before writing the decrypted file. It refuses to overwrite an existing output.
-
-For PostgreSQL or Supabase, configure `PGHOST`, `PGPORT`, `PGUSER`, and `PGDATABASE` for a fresh disposable PostgreSQL target. Then inspect and restore the archive.
-
-```sh
-pg_restore --list "$restore_dir/recovered.dump"
-pg_restore --exit-on-error --no-owner --no-privileges --dbname="$PGDATABASE" "$restore_dir/recovered.dump"
-```
-
-For MongoDB, use `-output "$restore_dir/recovered.archive.gz"` when downloading. Point a private MongoDB Database Tools configuration file at a fresh disposable MongoDB target, then restore the archive.
-
-```sh
-mongorestore --config /secure/disposable-target.yml --gzip \
-  --archive="$restore_dir/recovered.archive.gz" --stopOnError
-```
-
-Check representative rows or documents before relying on the backup. For SQLite restore into a new file and MySQL/MariaDB restore with the `mysql` client, see [SQLite](docs/sqlite.md) and [MySQL and MariaDB](docs/mysql.md). [Recovery guide](docs/recovery.md)
-
-## Validation results
-
-Dashboard staging and integration tests ran on December 16, 2026 with synthetic data. The dated evidence log is in [docs/validation.md](docs/validation.md). Live provider test scripts and CI setup are in [docs/live-testing.md](docs/live-testing.md).
-
-The Google Drive check listed the staged backup directly through rclone's `drive` backend. The folder contained the `.age` ciphertext and its `.age.json` signed manifest. The size recorded in the manifest matched the ciphertext in Drive, and the dashboard verified the same backup. For managed Google Drive connections, **Open in Google Drive** opens the backup folder from **Backup storage** or **Recovery**.
-
-| Workflow | Verified result |
-| --- | --- |
-| Managed dashboard → Neon → Google Drive → Neon restore | The dashboard connected with verified TLS, ran the encrypted backup, and verified the manifest. Backup and verification took 41.2 seconds. Restore into a separate empty database took 22.1 seconds, and both rows matched. |
-| Managed dashboard → MongoDB over TLS → encrypted local storage → MongoDB restore | Both synthetic documents matched after restore into a separate empty database. |
-| SendMQ Console → public HTTPS trigger → worker → Google Drive | A trial and one automatic backup succeeded. The automatic archive restored into a separate Neon database in 10.9 seconds. No additional backup ran during the observed interval after pause. The temporary schedule was canceled, the API key revoked, and the tunnel closed. |
-| Automated dashboard API and Chromium suites | Covered provider onboarding, credential rotation, storage, Google OAuth and S3 fixtures, SendMQ trial gating, webhook test delivery, export, restore, and authorization checks. |
-
-The live dashboard-to-SendMQ schedule path still needs an API key with `schedules:read` and `schedules:write`. The Console key used in the staging check lacked schedule scopes. Dashboard onboarding for Supabase, a new Google OAuth grant, S3, and webhook delivery were covered with fixtures. Production rollout requires a pilot backup and restore on the intended infrastructure. [Staging evidence and rollout criteria](docs/production-scheduled-backup-plan.md)
-
-### CLI restore drill results
-
-The live drills ran on December 16, 2026 with synthetic data and a real Google Drive remote. The Drive OAuth client used the `drive.file` scope.
-
-| Drive restore target | Restore method | Verified result |
+| Environment & Date | Scope Tested (Synthetic Data) | Verified Result |
 | --- | --- | --- |
-| PostgreSQL 17 | `pg_restore` into a separate disposable database | All three rows matched |
-| MongoDB 7 | `mongorestore` into a separate database in a temporary MongoDB instance | Both documents matched |
-| Neon PostgreSQL 17 | `pg_restore` over verified TLS to the direct endpoint of a separate Neon project | All three rows matched |
-| Supabase Free | SQL generated from the recovered PostgreSQL archive and applied through the Supabase SQL Editor | The table and primary key were created, and all three rows matched |
+| **Production `dbraft.com` (2026-12-17)** | Two real Google workspaces + live Neon PostgreSQL + live AWS S3 (`ap-southeast-2`, prefix-scoped STS credentials) | Full E2E passed: `age` keygen & S3 storage, concurrent loopback `dbraft serve` workers, local `PGDMP` export, manual & workflow backups, live management views (`history`, `storage`, `alerts`, `retention-dry-run`), HMAC+SHA-256 verification, decrypted download, real restore into empty target DBs (verified row-for-row via SQL in both workspaces), concurrent `20s` native interval schedules, masked PostgreSQL migration (`strictPII` + verified deterministic `@masked.invalid` emails) + `initialize` → `cutover` → `rollback`, direct S3 inspection confirming only `age-encryption.org/v1` ciphertext + `.age.json` manifests, bidirectional live cross-account isolation (`11/11` and `13/13` endpoints returned `404`), and fail-closed `422` check after full AWS/Neon cleanup. |
+| **Live Neon & Supabase Plan 1–2 (2026-12-17)** | Selective backup, restore, checkpoint resume, masked migration, and libpq cutover/rollback against live Neon PostgreSQL 17 and Supabase PostgreSQL 17 (Session pooler port 5432) | Passed on both hosted providers; populated-target restore rejected, masked target rows and original source rows verified, cutover and rollback switched new libpq sessions cleanly. ([details](docs/validation-plan-1-2.md)) |
+| **Automated Live CI (2026-12-16)** | SQLite (concurrent writes), MySQL 8.4.13 (CLI + TLS worker), MariaDB 11.4.14 (CLI + TLS worker) | All passed in GitHub Actions Linux with native restore verification. ([details](docs/validation.md#uji-live-otomatis)) |
+| **Live Google Drive & SendMQ Staging (2026-12-16)** | CLI Drive drills (PostgreSQL 17, MongoDB 7, Neon 17, Supabase SQL Editor), staging dashboard (Neon → Drive → Neon restore; MongoDB TLS → restore), SendMQ HTTPS proxy trial + automatic run | All restored fixtures matched; Drive verified `.age` + `.age.json` sidecar matching manifest size. ([details](docs/validation.md#bukti-manual-16-desember-2026)) |
 
-The Supabase drill covers recovery into a hosted PostgreSQL project through its SQL Editor. A direct `pg_restore` connection to Supabase and backup from a hosted Supabase source remain untested by this drill.
-
-### Prepare a live Drive drill
-
-Build `dbraft` and complete the [Google Drive setup](docs/remote.md). Install age, OpenSSL, jq, rclone, and the client tools for your source and target. Use a fresh Drive folder per run, a disposable source with only synthetic data, and a separate disposable target. Configure the source connection before running `check-config` and `backup`. Keep credential files and decrypted archives in private locations.
+### Reproducible Local Verification Commands
 
 ```sh
-umask 077
-drill_dir="$(mktemp -d)"
-age-keygen -o "$drill_dir/identity"
-export DBRAFT_AGE_RECIPIENT="$(age-keygen -y "$drill_dir/identity")"
-export DBRAFT_MANIFEST_KEY_FILE="$drill_dir/manifest.key"
-openssl rand -out "$DBRAFT_MANIFEST_KEY_FILE" 32
-export DBRAFT_REMOTE="gdrive:dbraft-restore-drills/$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 6)"
+# Go unit, race, and static checks
+go test ./...
+go vet ./...
+go test -race -count=1 ./...
+
+# Local end-to-end drills (Linux / WSL with local PostgreSQL, MongoDB, age, rclone)
+bash tests/restore-drill.sh          # PostgreSQL TLS, selective backup, restore, worker supervision, masked migration & P1/P2 regressions
+bash tests/mongo-restore-drill.sh    # MongoDB encrypted backup, metadata inventory & native restore
+bash tests/live/sqlite.sh            # SQLite snapshot integrity under concurrent writes
+bash tests/live/mysql.sh             # MySQL / MariaDB live TLS backup & restore
+bash tests/trigger-proxy.sh          # Caddy public/private delivery route isolation
+
+# Dashboard build, typecheck, API, isolation, and Chromium browser suites
+cd web
+npm ci
+npm run build
+npm run typecheck
+npm test                             # API, workspace isolation, and landing suites
+npx playwright install --only-shell chromium
+DBRAFT_BROWSER_TEST=1 npm test       # End-to-end Chromium suite
 ```
 
-After seeding the fixture below, use `source_engine=mongo` and `archive_name=recovered.archive.gz` for MongoDB. For the PostgreSQL, Neon, and Supabase drills, use `source_engine=postgres` and `archive_name=recovered.dump`.
+CI workflows: [Go CI](.github/workflows/ci.yml) · [Dashboard CI](.github/workflows/web.yml) · [Live Providers CI](.github/workflows/live-providers.yml)
 
-```sh
-./dbraft check-config -source "$source_engine" &&
-  ./dbraft backup -source "$source_engine" > "$drill_dir/backup.json" &&
-  backup_id="$(jq -er '.ID' "$drill_dir/backup.json")" &&
-  ./dbraft restore-archive -id "$backup_id" \
-    -identity "$drill_dir/identity" -output "$drill_dir/$archive_name"
+### Known Coverage Limits (Not Yet Live-Tested)
+
+- S3 Object Lock enforcement (`COMPLIANCE` / `GOVERNANCE` retention rejection).
+- Dashboard-driven SendMQ schedule management using a live API key with `schedules:read` and `schedules:write`.
+- Direct `pg_restore` connection to Supabase (Session pooler and SQL Editor paths are tested).
+- Live provider drills on AWS RDS/Aurora, MongoDB Atlas, Google Cloud SQL, Azure Database, and other S3-compatible backends (R2, B2, MinIO, GCS, Azure Blob).
+- AWS deployment templates in [deploy/aws/](deploy/aws/README.md) with EventBridge Scheduler.
+
+---
+
+## Architecture & Repository Layout
+
+```text
+cmd/dbraft/          CLI & worker entrypoint (`dbraft`)
+internal/
+  backup/            Atomic local export pipeline (no overwrite, SHA-256)
+  cli/               CLI commands (`backup`, `restore`, `migrate`, `serve`, `check-config`, roadmap commands)
+  postgres/          PostgreSQL & Supabase export, dependency graph, empty-target restore
+  mongo/             MongoDB export & metadata inventory
+  mysql/ sqlite/     MySQL/MariaDB & SQLite export adapters
+  remote/ storage/   age encryption, rclone transport, HMAC-SHA256 manifest signing & keyring
+  scheduler/ worker/ Built-in cron/interval scheduler, HTTP worker, idempotency, restart reconciliation
+  retention/         Verified-only retention planning & dry-run
+  portability/       PostgreSQL masking, checkpointing, reconciliation, libpq cutover & rollback
+pkg/
+  odrs/ sdk/v1/      Open Data Resilience Standard (ODRS v1) & SDK contracts
+web/
+  app/api/           Authenticated dashboard API routes (per-workspace isolated when Google Workspaces enabled)
+  components/        Dashboard UI views (`Overview`, `Connections`, `Schedules`, `Recovery`, `Backup`, `Migration`, `Retention`)
+  lib/               Google OIDC verification, workspace context, encrypted connection store, loopback worker manager
+  tests/             API, multi-tenant workspace isolation, landing, and Playwright browser tests
+tests/               End-to-end restore drills, proxy isolation drill, and live provider scripts (`tests/live/`)
+deploy/              Caddy delivery-only trigger proxies and AWS deployment templates
+docs/                Operator, engine, security, and validation documentation
 ```
 
-Check that Drive contains the `$backup_id.age` ciphertext and its `$backup_id.age.json` signed manifest. After verification, move the two drill objects to Drive Trash and remove the temporary local files.
+---
 
-### MongoDB 7
+## Documentation Index
 
-Create two documents in `drill_source.records` with `mongosh` against the disposable source. Configure `DBRAFT_MONGO_CONFIG` as a private MongoDB Database Tools YAML file that selects the `drill_source` database.
+| Category | Guides |
+| --- | --- |
+| **Getting Started** | [Installation](docs/installation.md) · [Configuration](docs/configuration.md) · [CLI Reference](docs/cli-reference.md) · [Dashboard Setup](docs/dashboard.md) · [Dashboard Onboarding (ID)](docs/dashboard-onboarding.md) |
+| **Databases** | [PostgreSQL, Neon & Supabase](docs/postgresql.md) · [PostgreSQL Masked Migration](docs/postgresql-migration.md) · [MongoDB](docs/mongodb.md) · [MySQL & MariaDB](docs/mysql.md) · [SQLite](docs/sqlite.md) |
+| **Storage, Recovery & Security** | [Google Drive Setup](docs/remote.md) · [Recovery Guide](docs/recovery.md) · [Manifest Key Rotation](docs/key-rotation.md) · [Worker & Workspace Isolation](docs/isolation.md) · [Worker Contract](docs/worker.md) · [Management API](docs/management.md) · [ODRS v1 Spec](docs/odrs-v1.md) |
+| **Testing & Validation** | [Validation Evidence Log (ID)](docs/validation.md) · [Plan 1 & Plan 2 Validation](docs/validation-plan-1-2.md) · [Live Provider Testing (ID)](docs/live-testing.md) · [Scheduled Backup Rollout Plan (ID)](docs/production-scheduled-backup-plan.md) |
+| **Deployment & Planning** | [AWS Deployment](deploy/aws/README.md) · [Managed SendMQ Proxy](deploy/managed-trigger.caddy) · [Roadmap](docs/roadmap.md) · [Development Plan (ID)](docs/development-plan.md) |
 
-```javascript
-db.getSiblingDB("drill_source").records.insertMany([
-  {_id: 1, value: "first-fixture"},
-  {_id: 2, value: "second-fixture"}
-])
-```
+---
 
-Run the encrypted Drive round trip above. Point `/secure/mongo-drill-target.yml` at the disposable restore instance, then restore into a fresh `drill_target` database.
+## Contributing, Security & License
 
-```sh
-mongorestore --config /secure/mongo-drill-target.yml --gzip \
-  --archive="$drill_dir/recovered.archive.gz" \
-  --nsFrom 'drill_source.*' --nsTo 'drill_target.*' --stopOnError
-```
-
-In `mongosh` on the target, run `db.getSiblingDB("drill_target").records.find().sort({_id: 1}).toArray()` and compare both IDs and values with the source.
-
-### PostgreSQL 17 and Neon PostgreSQL 17
-
-On an isolated PostgreSQL source with [verified TLS](docs/postgresql.md), seed the fixture with `psql`. Use a fresh schema name for each run.
-
-```sql
-CREATE SCHEMA dbraft_drill;
-CREATE TABLE dbraft_drill.records (
-    id integer PRIMARY KEY,
-    label text NOT NULL,
-    active boolean NOT NULL
-);
-INSERT INTO dbraft_drill.records VALUES
-    (1, 'first-fixture', true),
-    (2, 'second-fixture', false),
-    (3, 'third-fixture', true);
-```
-
-Run the encrypted Drive round trip. Switch the libpq connection variables to a fresh target database. For Neon, use the direct PostgreSQL endpoint of a separate test project, a private `PGPASSFILE`, a trusted `PGSSLROOTCERT`, and `PGSSLMODE=verify-full`.
-
-```sh
-pg_restore --list "$drill_dir/recovered.dump"
-pg_restore --exit-on-error --no-owner --no-privileges --single-transaction \
-  --dbname="$PGDATABASE" "$drill_dir/recovered.dump"
-psql -XAt -v ON_ERROR_STOP=1 \
-  -c 'SELECT id, label, active FROM dbraft_drill.records ORDER BY id'
-```
-
-The query should return `1|first-fixture|t`, `2|second-fixture|f`, and `3|third-fixture|t`, in that order.
-
-### Supabase via SQL Editor
-
-Use the same PostgreSQL fixture and encrypted Drive round trip. Restore the archive into a fresh local PostgreSQL database first. With libpq configured for that disposable local target, run the same `pg_restore` and `psql` checks above. Export the recovered fixture as SQL with INSERT statements.
-
-```sh
-pg_dump --no-owner --no-privileges --schema=dbraft_drill --inserts \
-  --column-inserts --file="$drill_dir/supabase-fixture.sql" "$PGDATABASE"
-```
-
-In the SQL Editor of a separate Supabase test project, execute the generated fixture statements that create the schema and table, insert the three rows, and add the primary key. Wrap those statements in one transaction. The live drill enabled Row Level Security on the restored table. Run the same ordered `SELECT` in a separate query and compare all three rows with the source. Keep this SQL Editor procedure scoped to the synthetic fixture.
-
-### Automated local drills
-
-- Run `bash tests/restore-drill.sh` for PostgreSQL TLS, encrypted backup and restore, archive tamper rejection, worker supervision and restart, delivery replay, freshness, and backup failure alerts. [PostgreSQL drill prerequisites](docs/recovery.md)
-- Run `bash tests/mongo-restore-drill.sh` for the MongoDB round trip with rclone's local backend and a disposable loopback MongoDB instance. It compares both restored documents with the fixture. [MongoDB drill prerequisites](docs/mongodb.md)
-- Run `bash tests/live/sqlite.sh` for the SQLite live test with concurrent writes, and `bash tests/live/mysql.sh` for MySQL or MariaDB against an empty disposable target. [Live testing](docs/live-testing.md)
-- Run `bash tests/trigger-proxy.sh` for the Caddy delivery route and public/private route isolation. [Worker CI](.github/workflows/ci.yml)
-- Run `go test ./...`, `go vet ./...`, and `go test -race ./...`. From `web`, run `npm run build`, `npm run typecheck`, and `npm test`. Run `npx playwright install --only-shell chromium` followed by `DBRAFT_BROWSER_TEST=1 npm test` for the browser tests. [Dashboard CI](.github/workflows/web.yml)
-
-## Roadmap
-
-See the [roadmap](docs/roadmap.md) for available features and the [development plan](docs/development-plan.md) for phased direction, provider test requirements, and AWS support.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and [BRAND.md](BRAND.md) for the logo kit and naming conventions.
-
-## Security
-
-See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
-
-## License
-
-DBRaft is available under the [MIT License](LICENSE).
+- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and [BRAND.md](BRAND.md) for logo assets and naming conventions.
+- **Security:** Never commit credentials, real dumps, OAuth tokens, or encryption keys. See [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+- **License:** DBRaft is available under the [MIT License](LICENSE).

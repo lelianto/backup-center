@@ -4,11 +4,11 @@ See the [development plan](development-plan.md) for the phased direction, provid
 
 ## Available
 
-- Local logical exports of PostgreSQL, Supabase PostgreSQL, MongoDB, SQLite, MySQL, and MariaDB. SQLite and MySQL/MariaDB live validation is pending.
-- Optional encrypted remote backup and archive recovery via rclone, with Google Drive tested using synthetic PostgreSQL data.
-- Local validation of tools and settings for encrypted backups with `dbraft check-config`.
-- Archive retrieval by backup ID, with disposable restore drills for PostgreSQL and MongoDB using the local rclone backend.
-- Optional backup worker, SendMQ scheduling, recovery verification, and preview with confirmed retention deletion through the dashboard.
+- Local logical exports and automated live validation of PostgreSQL, Neon PostgreSQL, Supabase PostgreSQL, MongoDB, SQLite, MySQL, and MariaDB. See [validation evidence](validation.md).
+- Encrypted remote backup (`age` + HMAC-SHA256 signed manifests) and archive recovery via AWS S3, Google Drive, or `rclone`, verified end-to-end with real AWS S3 and Google Drive.
+- Local validation of tools and settings for encrypted backups with `dbraft check-config`, plus manifest keyring rotation support in the CLI and worker ([key rotation](key-rotation.md)).
+- Archive retrieval by backup ID or trusted manifest, direct empty-target PostgreSQL restore, and disposable restore drills for PostgreSQL and MongoDB.
+- Loopback-isolated backup workers (`dbraft serve`) with built-in cron/interval scheduling, SendMQ delivery support, recovery verification, confirmed retention deletion, masked PostgreSQL migration with libpq cutover/rollback, and multi-tenant Personal Google Workspaces.
 
 ## Proposed priorities
 
