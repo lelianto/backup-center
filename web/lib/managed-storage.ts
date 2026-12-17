@@ -8,11 +8,13 @@ import type {ManagedConnection, ManagedStorage} from "./managed-connections";
 import {serverToolEnv} from "./managed-tools";
 import {RequestError} from "./request-error";
 import {googleClient, googleRemote} from "./google-drive";
+import {googleWorkspaces} from "./workspace-context";
 
 const exec = promisify(execFile);
 const remoteName = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function rcloneEnv(): NodeJS.ProcessEnv {
+  if (googleWorkspaces()) return {...serverToolEnv(), RCLONE_CONFIG: "/dev/null"};
   return {...serverToolEnv(), RCLONE_CONFIG: dbraftEnv("RCLONE_CONFIG") || process.env.RCLONE_CONFIG};
 }
 
@@ -29,6 +31,8 @@ export async function storageEnv(storage: ManagedStorage, dir: string) {
     const file = join(dir, "rclone.conf");
     await writeFile(file, s3Config(storage.s3), {mode: 0o600, flag: "wx"});
     env.RCLONE_CONFIG = file;
+  } else if (googleWorkspaces()) {
+    throw new RequestError(409, "Choose storage with credentials for this workspace.");
   }
   return env;
 }
@@ -63,11 +67,13 @@ export async function driveFolderURL(storage: ManagedStorage | undefined, signal
 }
 
 export async function storageRemotes(signal: AbortSignal) {
+  if (googleWorkspaces()) return [];
   const {stdout} = await exec("rclone", ["listremotes"], {env: rcloneEnv(), signal, timeout: 10_000, maxBuffer: 32_768});
   return stdout.split(/\r?\n/).flatMap(line => line.endsWith(":") && remoteName.test(line.slice(0, -1)) ? [line.slice(0, -1)] : []);
 }
 
 export async function storageRemoteBackends(signal: AbortSignal) {
+  if (googleWorkspaces()) return {};
   const {stdout} = await exec("rclone", ["listremotes", "--long"], {env: rcloneEnv(), signal, timeout: 1500, maxBuffer: 65536});
   return Object.fromEntries(stdout.split(/\r?\n/).flatMap(line => {
     const [remote, backend] = line.trim().split(/\s+/);

@@ -10,7 +10,7 @@ const repository = "https://github.com/lelianto/dbraft";
 const guide = repository + "/blob/main/docs/installation.md";
 const command = "dbraft postgres -output backups/postgres.dump";
 
-export default function Landing() {
+export default function Landing({googleSignup = false}: {googleSignup?: boolean}) {
   return <div className="dbraft-landing">
     <a className="skip-link" href="#landing-main">Skip to content</a>
     <LandingHeader>
@@ -34,7 +34,9 @@ export default function Landing() {
             <h1>Database backups <span>you can restore.</span></h1>
             <p className="landing-intro">Self-host DBRaft to schedule backups, keep encrypted archives in your own storage, and verify recovery before an outage.</p>
             <div className="landing-actions">
-              <a className="landing-primary" href={guide}>Get started <ArrowRight size={18} aria-hidden="true"/></a>
+              <a className="landing-primary" href={googleSignup ? "/dashboard" : guide}>
+                {googleSignup ? "Create workspace with Google" : "Get started"} <ArrowRight size={18} aria-hidden="true"/>
+              </a>
               <a className="landing-secondary" href={repository}><CodeXml size={17} aria-hidden="true"/> View source</a>
             </div>
           </div>

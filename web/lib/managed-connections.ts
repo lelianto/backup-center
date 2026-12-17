@@ -1,9 +1,10 @@
-import {createCipheriv, createDecipheriv, randomBytes, randomUUID, X509Certificate} from "node:crypto";
+import {createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, X509Certificate} from "node:crypto";
 import {closeSync, constants, fstatSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {dbraftEnv} from "./env";
 import {RequestError} from "./request-error";
 import {store} from "./store";
+import {currentWorkspace, googleWorkspaces} from "./workspace-context";
 
 export type ConnectionProvider = "postgres" | "supabase" | "neon" | "mongo";
 export type ConnectionSettings = {name: string; provider: ConnectionProvider; url: string; ca?: string};
@@ -42,6 +43,8 @@ function managedStore() {
   const keyFile = dbraftEnv("MANAGED_KEY_FILE");
   const state = dbraftEnv("MANAGEMENT_STATE_DIR");
   if (!keyFile || !state) throw new RequestError(503, "Connection management is unavailable. Set the managed key file and state directory on the server.");
+  const workspace = currentWorkspace();
+  if (googleWorkspaces() && !workspace) throw new RequestError(401, "Workspace authentication required.");
   const fd = openSync(keyFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   let key: Buffer;
   try {
@@ -53,7 +56,7 @@ function managedStore() {
   }
   const dir = join(state, "managed");
   mkdirSync(dir, {recursive: true, mode: 0o700});
-  return {key, dir};
+  return {key: workspace ? createHmac("sha256", key).update("dbraft-managed:" + workspace).digest() : key, dir};
 }
 
 function decode(id: string, dir: string, key: Buffer): ManagedConnection {

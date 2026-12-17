@@ -8,6 +8,7 @@ import {getManagedConnection, managedConnections, managedEnabled, type ManagedCo
 import {connectionEnv} from "./managed-tools";
 import {storageEnv} from "./managed-storage";
 import {RequestError} from "./request-error";
+import {forEachWorkspace} from "./workspace-context";
 
 type Running = {origin: string; stop: () => Promise<void>};
 type Slot = {revision: number; fingerprint: string; running: Promise<Running>};
@@ -122,8 +123,10 @@ export function startManagedSchedules() {
     if (busy) return;
     busy = true;
     try {
-      await Promise.allSettled(managedConnections().filter(connection => connection.nativeSchedule && connection.storage)
-        .map(connection => managedWorkerOrigin(connection)));
+      await forEachWorkspace(async () => {
+        await Promise.allSettled(managedConnections().filter(connection => connection.nativeSchedule && connection.storage)
+          .map(connection => managedWorkerOrigin(connection)));
+      });
     } catch {
       // Retry registry and worker startup failures on the next poll.
     } finally {

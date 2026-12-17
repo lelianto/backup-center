@@ -6,6 +6,14 @@ Use Node 22.13 or later. From `web`, run `npm ci` and `npm run dev`. Set `DBRAFT
 
 Set `DBRAFT_PUBLIC_LANDING=1` to serve the open-source project landing page at `/`. The dashboard moves to `/dashboard` and keeps its authentication requirement. With a Google sign-in gateway, allow visitors to reach the landing page, its wordmark, and Next.js static assets. Require a Google operator session on `/dashboard` and the dashboard APIs, then forward the application credential over the private upstream connection.
 
+## Personal Google workspaces
+
+Enable `DBRAFT_GOOGLE_WORKSPACES=1` and set `DBRAFT_GOOGLE_LOGIN_CLIENT_ID` to the OAuth client audience for dashboard login. A new Google identity gets a personal workspace on its first authenticated dashboard API request. The workspace is keyed by the verified Google subject and its data lives under `workspaces/` in the private management state directory. The existing self-hosted registry stays separate. A first login does not claim or import it.
+
+Keep the application behind a Google OIDC session gateway. Strip caller-supplied authorization and identity headers at ingress. Forward the signed Google **ID token** as the private upstream bearer credential, preserve the original HTTPS origin, and refresh the gateway session before the ID token expires. The app verifies Google's signature, issuer, expiry, audience, and verified-email claim. Keep the dashboard and API responses private and uncached. Publish the OAuth app with an external audience before opening self-registration.
+
+Personal workspaces support public IPv4 PostgreSQL endpoints and MongoDB Atlas SRV URLs with public TLS certificates. Storage uses the connection's own AWS S3 or Google Drive credentials. The Google Drive OAuth client and scopes are separate from dashboard login. Host-configured rclone remotes, provider API keys, webhook destinations, SendMQ delivery, and custom S3 endpoints are unavailable in this mode. Apply outbound network rules that block private, link-local and cloud metadata addresses for database and storage tools before enabling public signups.
+
 Use the database picker to select a worker. The dashboard shows execution history and storage quota, manages SendMQ schedules and retention policy, and verifies backup recovery points. Select a schedule to edit, test, pause, resume, or cancel it. The dashboard checks that the trial reached `succeeded` on the worker before resuming a known trial.
 
 ## Enable managed connections

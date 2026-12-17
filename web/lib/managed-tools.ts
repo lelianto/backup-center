@@ -7,6 +7,8 @@ import {promisify} from "node:util";
 import {dbraftEnv} from "./env";
 import type {ConnectionSettings} from "./managed-connections";
 import {RequestError} from "./request-error";
+import {googleWorkspaces} from "./workspace-context";
+import {workspacePostgresAddress} from "./workspace-network";
 
 const exec = promisify(execFile);
 
@@ -19,6 +21,10 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string,
   const url = new URL(connection.url);
   const env = serverToolEnv();
   const caFile = join(dir, "db-ca.pem");
+  if (googleWorkspaces() && connection.provider === "mongo" &&
+      (url.protocol !== "mongodb+srv:" || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.mongodb\.net$/.test(url.hostname) || connection.ca)) {
+    throw new RequestError(400, "Use a MongoDB Atlas SRV URL with its public certificate chain.");
+  }
   if (connection.ca) await writeFile(caFile, connection.ca, {mode: 0o600, flag: "wx"});
   if (connection.provider === "mongo") {
     if (connection.ca) url.searchParams.set("tlsCAFile", caFile);
@@ -30,6 +36,7 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string,
     ["/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem"].find(path => existsSync(path));
   if (!root) throw new RequestError(503, "The worker has no PostgreSQL trust store. Upload the database CA certificate.");
   const host = url.hostname.replace(/^\[|\]$/g, "");
+  const hostAddress = googleWorkspaces() ? await workspacePostgresAddress(host) : undefined;
   const port = url.port || "5432";
   const database = decodeURIComponent(url.pathname.slice(1));
   const user = decodeURIComponent(url.username);
@@ -38,7 +45,7 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string,
   const passFile = join(dir, "pgpass");
   const line = [host, port, scratch ? "*" : database, user, password].map(value => value.replace(/[\\:]/g, "\\$&")).join(":");
   await writeFile(passFile, line + "\n", {mode: 0o600, flag: "wx"});
-  return {...env, PGHOST: host, PGPORT: port, PGUSER: user, PGDATABASE: database, PGPASSFILE: passFile,
+  return {...env, PGHOST: host, PGHOSTADDR: hostAddress, PGPORT: port, PGUSER: user, PGDATABASE: database, PGPASSFILE: passFile,
     PGSSLROOTCERT: root, PGSSLMODE: "verify-full", PGCONNECT_TIMEOUT: "10", PGGSSENCMODE: "disable",
     PGCHANNELBINDING: url.searchParams.get("channel_binding") || undefined};
 }

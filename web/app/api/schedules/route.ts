@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../lib/google-workspace-auth";
 import {NextRequest} from "next/server";
 import {databaseFor} from "../../../lib/databases";
 import {checkOrigin, failure, json, readBody} from "../../../lib/management-http";
@@ -7,7 +8,7 @@ import {mutateSchedule} from "../../../lib/schedule-mutations";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+async function getWorkspace(req: NextRequest) {
   try {
     const query = req.nextUrl.searchParams;
     const db = databaseFor(query.get("database"));
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function postWorkspace(req: NextRequest) {
   try {
     checkOrigin(req, "manage");
     const db = databaseFor(req.nextUrl.searchParams.get("database"));
@@ -27,3 +28,7 @@ export async function POST(req: NextRequest) {
     return failure(error, "Schedule outcome unknown. Refresh before retrying.", 502);
   }
 }
+
+export const GET = workspaceRoute(getWorkspace);
+
+export const POST = workspaceRoute(postWorkspace);

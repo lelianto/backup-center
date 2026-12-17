@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../../lib/google-workspace-auth";
 import {NextRequest} from "next/server";
 import {connectionSummary, getManagedConnection, updateManagedConnection} from "../../../../lib/managed-connections";
 import {checkOrigin, failure, json, readBody} from "../../../../lib/management-http";
@@ -8,7 +9,7 @@ import {googleClient} from "../../../../lib/google-drive";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+async function getWorkspace(req: NextRequest) {
   try {
     const connection = getManagedConnection(req.nextUrl.searchParams.get("database") || "");
     return json({remotes: await storageRemotes(req.signal), googleEnabled: !!googleClient(), connection: connectionSummary(connection)});
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function postWorkspace(req: NextRequest) {
   try {
     checkOrigin(req, "manage");
     const connection = getManagedConnection(req.nextUrl.searchParams.get("database") || "");
@@ -38,3 +39,7 @@ export async function POST(req: NextRequest) {
     return failure(error, "Storage settings could not be saved");
   }
 }
+
+export const GET = workspaceRoute(getWorkspace);
+
+export const POST = workspaceRoute(postWorkspace);

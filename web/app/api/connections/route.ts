@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../lib/google-workspace-auth";
 import {NextRequest} from "next/server";
 import {addManagedConnection, connectionSummary, getManagedConnection, managedConnections, managedEnabled, parseConnection, updateManagedConnection} from "../../../lib/managed-connections";
 import {checkOrigin, failure, json, readBody} from "../../../lib/management-http";
@@ -10,7 +11,7 @@ import {storageRemoteBackends} from "../../../lib/managed-storage";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+async function getWorkspace(req: NextRequest) {
   try {
     const connections = managedConnections().map(connectionSummary);
     const workers = configuredDatabases().map(({id, name, type}) => ({id, name, provider: type}));
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function postWorkspace(req: NextRequest) {
   try {
     checkOrigin(req, "manage");
     if (!managedEnabled()) throw new RequestError(503, "Connection management has not been enabled on the server.");
@@ -56,3 +57,7 @@ export async function POST(req: NextRequest) {
     return failure(error, "Connection settings could not be saved");
   }
 }
+
+export const GET = workspaceRoute(getWorkspace);
+
+export const POST = workspaceRoute(postWorkspace);

@@ -208,7 +208,7 @@ func Restore(ctx context.Context, opts RestoreOptions) error {
 			env = append(env, v)
 		}
 	}
-	for _, key := range []string{"PGHOST", "PGPORT", "PGUSER", "PGDATABASE", "PGPASSFILE", "PGSSLROOTCERT", "PGCHANNELBINDING"} {
+	for _, key := range []string{"PGHOST", "PGHOSTADDR", "PGPORT", "PGUSER", "PGDATABASE", "PGPASSFILE", "PGSSLROOTCERT", "PGCHANNELBINDING"} {
 		if v := os.Getenv(key); v != "" {
 			env = append(env, key+"="+v)
 		}
