@@ -1,12 +1,14 @@
 import {timingSafeEqual} from "node:crypto";
 import {NextRequest} from "next/server";
 import {getManagedConnection, managedTrigger} from "../../../../lib/managed-connections";
+import {googleWorkspaces} from "../../../../lib/workspace-context";
 import {managedWorkerOrigin} from "../../../../lib/managed-worker";
 import {RequestError} from "../../../../lib/request-error";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest, context: {params: Promise<{id: string}>}) {
+  if (googleWorkspaces()) return new Response(null, {status: 404});
   try {
     const {id} = await context.params;
     if (!managedTrigger(id)) return new Response(null, {status: 404});

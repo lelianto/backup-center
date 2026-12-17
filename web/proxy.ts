@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import {dbraftEnv} from "./lib/env";
 import {databaseBrands, databaseLogoPath} from "./lib/database-brands";
+import {googleSubject} from "./lib/google-workspace-auth";
+import {googleWorkspaces} from "./lib/workspace-context";
 const publicLandingPaths = new Set(["/", "/brand/dbraft-logo-dark.svg", ...databaseBrands.map(({file}) => databaseLogoPath(file))]);
 async function equal(a:string,b:string){
  const enc=new TextEncoder();
@@ -12,6 +14,11 @@ async function equal(a:string,b:string){
 export async function proxy(req:NextRequest){
  if(dbraftEnv("PUBLIC_LANDING")==="1" && ["GET","HEAD"].includes(req.method) &&
     publicLandingPaths.has(req.nextUrl.pathname))return NextResponse.next();
+ if(googleWorkspaces()){
+  if(req.nextUrl.pathname.startsWith("/api/delivery/")) return new NextResponse(null,{status:404});
+  if(await googleSubject(req.headers))return NextResponse.next({headers:{"Cache-Control":"private, no-store"}});
+  return new NextResponse("Google authentication required",{status:401,headers:{"Cache-Control":"no-store"}});
+ }
  if(req.method==="POST" && /^\/api\/delivery\/managed-[a-f0-9-]{36}$/.test(req.nextUrl.pathname))return NextResponse.next();
  const password=dbraftEnv("DASHBOARD_PASSWORD", "DASHBOARD_PASSWORD");
  if(!password || password.length<32)return new NextResponse("Dashboard not configured",{status:503});

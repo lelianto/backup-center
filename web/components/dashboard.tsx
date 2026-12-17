@@ -113,7 +113,7 @@ function BackupExecution({database, open, onOpenChange, onRun}: {
   </Modal>;
 }
 
-export default function Dashboard({googleSignOut = false}: {googleSignOut?: boolean}) {
+export default function Dashboard({googleSignOut = false, personalWorkspace = false}: {googleSignOut?: boolean; personalWorkspace?: boolean}) {
   const [theme, setTheme] = useState<Theme>("system");
   const [collapsed, setCollapsed] = useState(false);
   const [connections, setConnections] = useState<DatabaseOption[]>([]);
@@ -231,6 +231,7 @@ export default function Dashboard({googleSignOut = false}: {googleSignOut?: bool
       <main id="main-content" className="dashboard-main" tabIndex={-1}>
         <header className="page-heading">
           <div>
+            {personalWorkspace && <p>Personal workspace</p>}
             <h1>{currentView.title}</h1>
             <p>{currentView.description}</p>
           </div>

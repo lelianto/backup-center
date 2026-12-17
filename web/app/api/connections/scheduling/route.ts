@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../../lib/google-workspace-auth";
 import {NextRequest} from "next/server";
 import {connectionSummary, getManagedConnection, managedTrigger, updateManagedConnection} from "../../../../lib/managed-connections";
 import {checkOrigin, failure, json, readBody} from "../../../../lib/management-http";
@@ -7,7 +8,7 @@ import {RequestError} from "../../../../lib/request-error";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+async function getWorkspace(req: NextRequest) {
   try {
     const connection = getManagedConnection(req.nextUrl.searchParams.get("database") || "");
     return json({target: managedTrigger(connection.id), connection: connectionSummary(connection)});
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function postWorkspace(req: NextRequest) {
   try {
     checkOrigin(req, "manage");
     const connection = getManagedConnection(req.nextUrl.searchParams.get("database") || "");
@@ -34,3 +35,7 @@ export async function POST(req: NextRequest) {
     return failure(error, "Scheduling settings could not be saved");
   }
 }
+
+export const GET = workspaceRoute(getWorkspace);
+
+export const POST = workspaceRoute(postWorkspace);
