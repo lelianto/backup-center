@@ -1,8 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import Image from "next/image";
-import {ArchiveRestore, CalendarClock, Database, LayoutGrid, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plug, Plus, ShieldCheck, Sun, Terminal} from "lucide-react";
+import {Database, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck, Sun} from "lucide-react";
 import {toast, Toaster} from "sonner";
 import {Management} from "../components/management";
 import {Recovery} from "../components/recovery";
@@ -17,12 +16,12 @@ import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} fr
 type DatabaseOption = {id: string; name: string; type: string};
 
 const views = {
-  overview: {label: "Overview", title: "Backup overview", description: "Review backup activity, storage usage, and worker alerts.", icon: LayoutGrid},
-  connections: {label: "Connections", title: "Database connections", description: "See which databases are supported and where each connection backs up.", icon: Plug},
-  schedules: {label: "Schedules", title: "Backup schedules", description: "Manage and test automated backups through SendMQ.", icon: CalendarClock},
-  recovery: {label: "Recovery", title: "Recovery", description: "Verify encrypted backups and prepare them for offline recovery.", icon: ArchiveRestore},
-  workflows: {label: "PostgreSQL workflows", title: "PostgreSQL workflows", description: "Prepare backup, recovery, and migration commands for your DBRaft host.", icon: Terminal},
-  retention: {label: "Retention", title: "Retention policy", description: "Set how many verified backups to keep and preview the effect of your policy.", icon: ShieldCheck},
+  overview: {label: "Overview", title: "Backup overview", description: "Review backup activity, storage usage, and worker alerts."},
+  connections: {label: "Connections", title: "Database connections", description: "See which databases are supported and where each connection backs up."},
+  schedules: {label: "Schedules", title: "Backup schedules", description: "Manage and test automated backups through SendMQ."},
+  recovery: {label: "Recovery", title: "Recovery", description: "Verify encrypted backups and prepare them for offline recovery."},
+  workflows: {label: "Workflows", title: "PostgreSQL workflows", description: "Prepare backup, recovery, and migration commands for your DBRaft host."},
+  retention: {label: "Retention", title: "Retention policy", description: "Set how many verified backups to keep and preview the effect of your policy."},
 } as const;
 type View = keyof typeof views;
 const viewNames = Object.keys(views) as View[];
@@ -184,14 +183,14 @@ export default function Page() {
     <a className="skip-link" href="#main-content">Skip to content</a>
     <aside id="dashboard-sidebar" className="dashboard-sidebar">
       <a href="#overview" className="brand-link" aria-label="DBRaft overview">
-        <Image className="brand-light" alt="" src="/brand/dbraft-logo.svg" width={139} height={43} priority unoptimized/>
-        <Image className="brand-dark" alt="" src="/brand/dbraft-logo-dark.svg" width={139} height={43} priority unoptimized/>
+        <img className="brand-light" alt="" src="/brand/dbraft-logo.svg" width={139} height={43}/>
+        <img className="brand-dark" alt="" src="/brand/dbraft-logo-dark.svg" width={139} height={43}/>
       </a>
       <nav aria-label="Dashboard" className="dashboard-nav">
         {viewNames.map(name => {
-          const {label, icon: Icon} = views[name];
-          return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={collapsed ? label : undefined}>
-            <Icon size={17} aria-hidden="true"/><span>{label}</span>
+          const {label} = views[name];
+          return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={label}>
+            <svg width="17" height="17" aria-hidden="true" focusable="false"><use href={"/icons/dashboard.svg#" + name}/></svg><span>{label}</span>
           </a>;
         })}
       </nav>

@@ -116,7 +116,7 @@ export function PostgresWorkflows() {
     }
   }
 
-  return <div className="grid max-w-3xl gap-4">
+  return <div className="grid max-w-3xl gap-5">
     <Card className="space-y-5">
       <div className="grid max-w-sm gap-1.5">
         <label htmlFor="postgres-workflow">Workflow</label>
@@ -125,8 +125,8 @@ export function PostgresWorkflows() {
           clearResult();
         }}/>
       </div>
-      <p className="text-sm text-raft-muted">Run the generated command in a POSIX shell on your configured DBRaft host. Use local file paths and keep credentials in the host configuration.</p>
-      <form key={workflow} className="grid gap-4" onSubmit={prepare} onChange={clearResult}>
+      <p className="text-sm text-raft-muted">Run the command in a POSIX shell on your DBRaft host. Use paths from that host and keep credentials in its configuration.</p>
+      <form key={workflow} className="dashboard-form grid gap-4" onSubmit={prepare} onChange={clearResult}>
         {workflow === "backup" && <>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-1.5">
@@ -193,7 +193,7 @@ export function PostgresWorkflows() {
         <h2 className="font-semibold">Host command</h2>
         <button className={secondaryButton} onClick={copyCommand}><Copy size={15} aria-hidden="true"/>Copy command</button>
       </div>
-      <pre className="overflow-auto whitespace-pre-wrap break-words text-sm" aria-live="polite"><code>{command}</code></pre>
+      <pre className="notice overflow-auto whitespace-pre-wrap break-words font-mono text-sm" aria-live="polite"><code>{command}</code></pre>
     </Card>}
   </div>;
 }
