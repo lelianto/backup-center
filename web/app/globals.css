@@ -114,12 +114,15 @@ b, strong { font-weight: 600; }
 .setup-section { scroll-margin-top: 16px; }
 .provider-catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 12px; }
 .provider-card { display: grid; grid-template-rows: auto auto 1fr auto; justify-items: start; gap: 7px; }
+.provider-card[data-selected="true"] { border-color: var(--raft-accent); background: var(--raft-tint); }
 .provider-card h3 { font-size: .9375rem; font-weight: 600; }
 .provider-card p, .provider-card-action { color: var(--raft-muted); font-size: .75rem; }
 .provider-card-action { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-top: 3px; }
 .connection-directory-scroll { overflow-x: auto; }
 .connection-directory { width: 100%; text-align: left; font-size: .875rem; }
 .connection-directory :is(th, td) { padding: 12px 10px; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+.connection-directory .connection-directory-action { width: 1%; }
+.connection-directory-action :is(button, a) { white-space: nowrap; overflow-wrap: normal; }
 .connection-directory thead th { background: var(--raft-subtle); color: var(--raft-muted); font-size: .75rem; }
 .connection-directory tbody tr { border-bottom: 1px solid var(--raft-line); }
 .connection-directory tbody tr:last-child { border-bottom: 0; }

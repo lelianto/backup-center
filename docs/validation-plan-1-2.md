@@ -42,3 +42,13 @@ On 2026-12-17, DBRaft ran against a dedicated Neon PostgreSQL 17 test project fr
 - The local PostgreSQL drill checks that a user-defined default grant still blocks restore.
 
 This run covered Neon's PostgreSQL endpoints. Neon management API metadata coverage still uses mocks, as does Supabase API metadata coverage.
+
+## Live Supabase PostgreSQL
+
+On 2026-12-17, DBRaft used the Session pooler on port 5432 for a dedicated Supabase PostgreSQL 17 project. Four saved connections used the project's official CA certificate and verified TLS. The source, restore destination, and migration target used separate fixture databases. The scratch connection used the project's maintenance database to create a temporary scratch database.
+
+The selective encrypted backup passed signed manifest verification over a local rclone remote. Restore recovered two synthetic rows and their view. A repeated restore into the populated destination was rejected.
+
+Migration initially stopped after masking because Supavisor held an idle backend on DBRaft's temporary scratch database. A subsequent source export stalled while its server session was idle in a transaction. Once the stalled client was stopped and the checkpoint resumed, the cleanup path removed the job-owned scratch database and the migration committed after reconciliation. Direct PostgreSQL had no IPv6 route from this WSL host, so the verification used the Session pooler throughout.
+
+New libpq sessions connected to the Supabase migration target after cutover and to the source after rollback. The target contained two masked rows, and both original fixture values remained on the source.

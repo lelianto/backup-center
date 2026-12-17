@@ -203,7 +203,19 @@ func dropMigrationScratch(ctx context.Context, c postgres.Connection, id string)
 	defer cancel()
 	name := "dbraft_migrate_" + id
 	sql := "DROP DATABASE IF EXISTS " + postgres.QuoteIdentifier(name)
-	if err := c.SQL(cleanup, strings.NewReader(sql+";\n"), io.Discard); err != nil {
+	if err := c.SQL(cleanup, strings.NewReader(sql+";\n"), io.Discard); err == nil {
+		return nil
+	}
+	// A session pooler can hold an idle backend after every DBRaft client exits.
+	// Only force-disconnect from the job's private database if our role owns it.
+	force := `SELECT pg_catalog.format('DROP DATABASE %I WITH (FORCE)', datname)
+FROM pg_catalog.pg_database
+WHERE datname = '` + name + `'
+  AND pg_catalog.pg_get_userbyid(datdba) = current_user
+  AND pg_catalog.current_setting('server_version_num')::integer >= 130000
+\gexec
+` + sql + ";\n"
+	if err := c.SQL(cleanup, strings.NewReader(force), io.Discard); err != nil {
 		return fmt.Errorf("could not remove private scratch database %q: %w", name, err)
 	}
 	return nil

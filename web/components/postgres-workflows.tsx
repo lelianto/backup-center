@@ -5,6 +5,7 @@ import {ArrowRightLeft, DatabaseBackup, RefreshCw} from "lucide-react";
 import {Card} from "./ui/card";
 import {Modal, Picker} from "./ui/controls";
 import {DashboardEmptyState} from "./dashboard-empty-state";
+import {databaseProviders, SupportedDatabases} from "./connection-directory";
 import {dashboardRequest, dangerButton, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
 type Kind = "backup" | "migration";
@@ -39,6 +40,7 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
   kind: Kind; database: string; onDatabaseChange: (value: string) => void;
 }) {
   const [inventory, setInventory] = useState<{connections: Connection[]; runs: Run[]}>();
+  const [selectedProvider, setSelectedProvider] = useState<string>();
   const [runID, setRunID] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,14 +66,33 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
     return () => clearInterval(poller);
   }, [load]);
 
-  const runs = inventory?.runs.filter(run => run.kind === kind) ?? [];
-  const run = runs.find(item => item.id === runID) ?? runs[0];
   const connections = inventory?.connections.filter(item => kind === "backup" || item.provider !== "mongo") ?? [];
-  const source = connections.find(item => item.id === database);
   const backup = kind === "backup";
-  const options = connections.map(item => ({value: item.id, label: item.name + " · " + item.provider}));
+  const provider = selectedProvider ?? connections.find(item => item.id === database)?.provider ??
+    databaseProviders.find(item => connections.some(connection => connection.provider === item.value))?.value ?? "neon";
+  const providerName = databaseProviders.find(item => item.value === provider)?.label ?? provider;
+  const providerConnections = connections.filter(item => item.provider === provider);
+  const source = providerConnections.find(item => item.id === database);
+  const runs = inventory?.runs.filter(run => run.kind === kind && providerConnections.some(item => item.id === run.source.id)) ?? [];
+  const run = runs.find(item => item.id === runID) ?? runs[0];
+  const options = connections.map(item => ({value: item.id, label: item.name + " · " +
+    (databaseProviders.find(entry => entry.value === item.provider)?.label ?? item.provider)}));
+  const sourceOptions = options.filter(option => providerConnections.some(item => item.id === option.value));
   const targetAvailable = target && options.some(option => option.value === target && target !== database);
   const scratchAvailable = scratch && options.some(option => option.value === scratch && scratch !== database && scratch !== target);
+
+  function chooseProvider(value: string) {
+    if (value === provider) return;
+    setSelectedProvider(value);
+    const matching = connections.filter(item => item.provider === value);
+    onDatabaseChange(matching.length === 1 ? matching[0].id : "");
+    setTarget("");
+    setScratch("");
+    setRunID("");
+    setMode("full");
+    setSelector("table");
+    setError("");
+  }
 
   async function submit(body: object) {
     setBusy(true);
@@ -119,20 +140,22 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
   }
 
   return <div className="grid gap-5 xl:grid-cols-2">
+    {inventory && <div className="xl:col-span-2"><SupportedDatabases connections={connections} enabled={!busy}
+      onConnect={chooseProvider} workflow={kind} selected={provider}/></div>}
     {!inventory && !error && <p className="notice" role="status">Loading saved connections and runs…</p>}
-    {inventory && !connections.length && <Card className="xl:col-span-2">
-      <DashboardEmptyState title={backup ? "Connect a database to run backups" : "Add PostgreSQL connections to start a migration"}
-        description={backup ? "Save a connection and set up its encrypted backup destination." : "Save separate connections for the source, empty target, and isolated scratch database."}>
+    {inventory && !providerConnections.length && <Card className="xl:col-span-2">
+      <DashboardEmptyState title={`No saved ${providerName} connections`}
+        description={backup ? "Save a connection and set up its encrypted backup destination." : "Save a source connection. The target and scratch may use other PostgreSQL providers."}>
         <a className={primaryButton} href="#connections">Open Connections</a>
       </DashboardEmptyState>
     </Card>}
-    {!!connections.length && <Card className="space-y-4">
-      <h2 className="text-lg font-semibold">{backup ? "New backup" : "New migration"}</h2>
-      <form className="dashboard-form grid gap-4" onSubmit={start}>
+    {!!providerConnections.length && <Card className="space-y-4">
+      <h2 className="text-lg font-semibold">{providerName} {backup ? "backup" : "migration"}</h2>
+      <form key={provider} className="dashboard-form grid gap-4" onSubmit={start}>
         <div className="grid gap-1.5">
           <label htmlFor="workflow-source">Source connection</label>
           <Picker id="workflow-source" value={source?.id ?? ""} placeholder="Select a saved connection"
-            options={options} onChange={value => {onDatabaseChange(value); setTarget(""); setScratch("");}}/>
+            options={sourceOptions} onChange={value => {onDatabaseChange(value); setTarget(""); setScratch("");}}/>
         </div>
         {backup && source && !source.storageReady &&
           <p className="notice">Set up a destination for this connection in <a className="underline" href="#connections">Connections</a>.</p>}
@@ -177,7 +200,7 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
         </button>
       </form>
     </Card>}
-    {(run || !!connections.length) && <Card className="space-y-4">
+    {(run || !!providerConnections.length) && <Card className="space-y-4">
       <div className="flex items-start justify-between gap-3">
         <h2 className="text-lg font-semibold">Run status</h2>
         <button className={secondaryButton} onClick={load}><RefreshCw size={15} aria-hidden="true"/>Refresh</button>

@@ -213,7 +213,7 @@ export default function Page() {
           <span className="topbar-current">{currentView.label}</span>
         </div>
         <div className="topbar-actions">
-          {connections.length > 0 && <div className="database-picker">
+          {connections.length > 0 && !workflow && <div className="database-picker">
             <label htmlFor="database-choice"><Database size={16} aria-hidden="true"/><span>Database</span></label>
             <Picker id="database-choice" value={database} onChange={setDatabase} placeholder="Select a database"
               options={connections.map(item => ({value: item.id, label: item.name + " · " + item.type}))}/>

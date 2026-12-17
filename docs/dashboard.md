@@ -33,7 +33,15 @@ For a managed connection backed by Google Drive, **Open in Google Drive** appear
 
 The [management API](management.md) describes existing worker integrations.
 
+## Saved connections
+
+Each provider card shows how many connections are saved for that provider. **Connect** adds a connection and increments that provider's count after the server saves it. In **Saved connections**, choose **Manage** to edit credentials or configure encrypted backup storage. Adding another destination creates a separate saved entry for that database. The count reflects saved connections, including entries that still need a backup destination.
+
+For the Supabase Session pooler, use the project connection string on port 5432 and the project's database password. If the system trust store does not recognize the Supabase CA, download the certificate from **Database → Settings → SSL configuration** and paste its PEM contents into **CA certificate** before testing and saving.
+
 ## Backup and migration runs
+
+Choose a source provider in **Backup** or **Migration** to filter the source picker and run history. Migration can still use a compatible PostgreSQL connection from another provider as its target or scratch.
 
 **Backup** uses the selected saved connection and its existing encrypted destination. Select the dump scope for PostgreSQL, then monitor export, upload, and verification in Run status. A successful run shows the backup ID and links to Recovery. The Schedules page manages SendMQ. Configure the native cron or interval worker on the host.
 

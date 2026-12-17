@@ -129,7 +129,7 @@ export function Schedules({database}: {database: string}) {
   return <Card className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-lg font-semibold">SendMQ schedules</h2>
-      <button ref={refreshButton} className={secondaryButton} onClick={refresh} disabled={busy}><RefreshCw size={15} aria-hidden="true"/>Refresh</button>
+      <button ref={refreshButton} className={secondaryButton} onClick={refresh} disabled={busy} aria-label="Refresh schedules"><RefreshCw size={15} aria-hidden="true"/>Refresh</button>
     </div>
     {items ? <>
       <ScheduleForm initial={{expression: "", timezone: "Asia/Jakarta"}} label="Create paused schedule" busy={busy}

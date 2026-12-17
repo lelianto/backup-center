@@ -21,20 +21,25 @@ function databaseProvider(provider: string) {
   return databaseProviders.find(item => item.value === provider)?.label ?? "Configured database";
 }
 
-export function SupportedDatabases({connections, enabled, onConnect}: {
+export function SupportedDatabases({connections, enabled, onConnect, workflow, selected}: {
   connections: WorkerConnection[]; enabled: boolean; onConnect: (provider: string) => void;
+  workflow?: "backup" | "migration"; selected?: string;
 }) {
   return <section aria-labelledby="supported-databases" className="space-y-3">
-    <h2 className="text-lg font-semibold" id="supported-databases">Supported databases</h2>
+    <h2 className="text-lg font-semibold" id="supported-databases">{workflow ? "Source provider" : "Supported databases"}</h2>
     <div className="provider-catalog">
-      {databaseProviders.map(provider => {
+      {databaseProviders.filter(provider => workflow !== "migration" || provider.value !== "mongo").map(provider => {
         const count = connections.filter(item => item.provider === provider.value).length;
-        return <Card className="provider-card" key={provider.value}>
+        const active = workflow ? selected === provider.value : undefined;
+        return <Card className="provider-card" key={provider.value} data-selected={active}>
           <Database size={19} className="text-raft-accent" aria-hidden="true"/>
           <h3>{provider.label}</h3>
           <p>{provider.description}</p>
           <div className="provider-card-action">
-            <button type="button" className={secondaryButton} disabled={!enabled} aria-label={`Connect ${provider.label}`} onClick={() => onConnect(provider.value)}>Connect</button>
+            <button type="button" className={secondaryButton} disabled={!enabled} aria-pressed={active}
+              aria-label={`${workflow ? "Choose" : "Connect"} ${provider.label}`} onClick={() => onConnect(provider.value)}>
+              {workflow ? active ? "Selected" : "Choose" : "Connect"}
+            </button>
             <span className="text-raft-muted">{count} saved</span>
           </div>
         </Card>;
@@ -82,13 +87,13 @@ export function ConnectionDirectory({connections, workers, backends, active, onM
                 <th scope="row"><strong>{name}</strong><span>{databaseProvider(provider)} · {host} / {database}</span></th>
                 <td>{storage ? <Destination destination={storage.destination} backend={backend}/> :
                   <span className="connection-destination-needed">Destination needed</span>}</td>
-                <td><button type="button" className={secondaryButton} aria-label={`Manage ${name}`} onClick={() => onManage(id)}>Manage</button></td>
+                <td className="connection-directory-action"><button type="button" className={secondaryButton} aria-label={`Manage ${name}`} onClick={() => onManage(id)}>Manage</button></td>
               </tr>;
             })}
             {workers.map(({id, name, provider}) => <tr key={id} data-selected={id === active}>
               <th scope="row"><strong>{name}</strong><span>{databaseProvider(provider)} · Server-configured worker</span></th>
               <td><WorkerDestination id={id}/></td>
-              <td><a className={secondaryButton} href="#overview" aria-label={`View backups for ${name}`} onClick={() => onView(id)}>View backups</a></td>
+              <td className="connection-directory-action"><a className={secondaryButton} href="#overview" aria-label={`View backups for ${name}`} onClick={() => onView(id)}>View backups</a></td>
             </tr>)}
           </tbody>
         </table>

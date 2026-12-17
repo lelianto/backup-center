@@ -460,7 +460,7 @@ if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 've
       const resume = page.getByRole("button", {name: "Resume schedule"});
       assert.equal(await resume.isEnabled(), false);
       trialBackupStatus = "succeeded";
-      await page.getByRole("button", {name: "Refresh", exact: true}).click();
+      await page.getByRole("button", {name: "Refresh schedules", exact: true}).click();
       await page.getByText("Worker backup succeeded.").waitFor();
       await resume.click();
       await page.getByRole("button", {name: "Pause schedule"}).click();
@@ -649,6 +649,8 @@ if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 've
       await page.getByText("Backup storage for Browser Neon fixture").waitFor();
       const row = directory.getByRole("row", {name: /Browser Neon fixture/i});
       await row.getByText("Destination needed", {exact: true}).waitFor();
+      assert.equal(await row.getByRole("button", {name: "Manage Browser Neon fixture"})
+        .evaluate(button => getComputedStyle(button).whiteSpace), "nowrap");
       await guide.getByRole("button", {name: "Open storage setup"}).click();
       assert.equal(await page.locator("#backup-storage").evaluate(el => document.activeElement === el), true);
       await page.locator("#storage-remote").click();
@@ -680,6 +682,21 @@ if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 've
       await page.getByRole("button", {name: "Verify backup"}).click();
       await page.getByText("Signed manifest ready", {exact: false}).waitFor();
       await page.getByRole("link", {name: "Open Schedules"}).waitFor();
+
+      const navigation = page.getByRole("navigation", {name: "Dashboard"});
+      await navigation.getByRole("link", {name: "Backup", exact: true}).click();
+      await page.getByRole("button", {name: "Choose Supabase"}).click();
+      await page.getByRole("heading", {name: "Supabase backup"}).waitFor();
+      assert.match(await page.getByRole("combobox", {name: "Source connection"}).innerText(), /Supabase test/);
+      await page.getByRole("button", {name: "Choose MongoDB"}).click();
+      await page.getByRole("heading", {name: "MongoDB backup"}).waitFor();
+      assert.equal(await page.getByRole("combobox", {name: "Dump mode"}).count(), 0);
+      await navigation.getByRole("link", {name: "Migration", exact: true}).click();
+      await page.getByRole("button", {name: "Choose Supabase"}).click();
+      await page.getByRole("heading", {name: "Supabase migration"}).waitFor();
+      assert.equal(await page.getByRole("button", {name: "Choose MongoDB"}).count(), 0);
+      await page.getByRole("combobox", {name: "Target connection"}).click();
+      await page.getByRole("option", {name: "Restore target · PostgreSQL"}).waitFor();
     }
   });
 });
