@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../lib/google-workspace-auth";
 import {dbraftEnv} from "../../../lib/env";
 import {NextRequest} from "next/server";
 import {databaseFor, databases, RequestError} from "../../../lib/databases";
@@ -8,7 +9,7 @@ import {legacyStorageUsage, storageUsage} from "../../../lib/storage-usage";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+async function getWorkspace(req: NextRequest) {
   try {
     const query = req.nextUrl.searchParams;
     const view = query.get("view");
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function postWorkspace(req: NextRequest) {
   try {
     checkOrigin(req, "manage");
     const db = databaseFor(req.nextUrl.searchParams.get("database"));
@@ -84,3 +85,7 @@ export async function POST(req: NextRequest) {
     return failure(error, "Management operation unavailable");
   }
 }
+
+export const GET = workspaceRoute(getWorkspace);
+
+export const POST = workspaceRoute(postWorkspace);

@@ -59,7 +59,7 @@ func connectionEnvWith(database string, get func(string) string) ([]string, erro
 			env = append(env, v)
 		}
 	}
-	for _, key := range []string{"PGHOST", "PGPORT", "PGUSER", "PGPASSFILE", "PGSSLROOTCERT", "PGCHANNELBINDING"} {
+	for _, key := range []string{"PGHOST", "PGHOSTADDR", "PGPORT", "PGUSER", "PGPASSFILE", "PGSSLROOTCERT", "PGCHANNELBINDING"} {
 		if v := get(key); v != "" {
 			env = append(env, key+"="+v)
 		}

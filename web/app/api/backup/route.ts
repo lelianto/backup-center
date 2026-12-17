@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../lib/google-workspace-auth";
 import {NextRequest, NextResponse} from "next/server";
 import {databaseFor, RequestError} from "../../../lib/databases";
 import {checkOrigin, failure, workerExecution} from "../../../lib/management-http";
@@ -27,5 +28,5 @@ async function proxy(req: NextRequest) {
   }
 }
 
-export const GET = proxy;
-export const POST = proxy;
+export const GET = workspaceRoute(proxy);
+export const POST = workspaceRoute(proxy);

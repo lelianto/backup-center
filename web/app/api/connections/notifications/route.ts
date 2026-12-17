@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../../lib/google-workspace-auth";
 import {randomUUID} from "node:crypto";
 import {NextRequest} from "next/server";
 import {getManagedConnection, updateManagedConnection} from "../../../../lib/managed-connections";
@@ -8,7 +9,7 @@ import {RequestError} from "../../../../lib/request-error";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+async function getWorkspace(req: NextRequest) {
   try {
     return json(notificationSummary(getManagedConnection(req.nextUrl.searchParams.get("database") || "")));
   } catch (error) {
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function postWorkspace(req: NextRequest) {
   try {
     checkOrigin(req, "manage");
     const connection = getManagedConnection(req.nextUrl.searchParams.get("database") || "");
@@ -33,3 +34,7 @@ export async function POST(req: NextRequest) {
     return failure(error, "Notification settings could not be updated");
   }
 }
+
+export const GET = workspaceRoute(getWorkspace);
+
+export const POST = workspaceRoute(postWorkspace);

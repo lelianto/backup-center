@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../../../lib/google-workspace-auth";
 import {NextRequest, NextResponse} from "next/server";
 import {getManagedConnection, openGoogleState, updateManagedConnection} from "../../../../../lib/managed-connections";
 import {exchangeGoogleCode, googleCallback, googleClient, googleCookie, type GoogleState} from "../../../../../lib/google-drive";
@@ -10,7 +11,7 @@ import {join} from "node:path";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+async function getWorkspace(req: NextRequest) {
   const client = googleClient();
   if (!client) return new Response(null, {status: 503});
   let status = "failed";
@@ -43,3 +44,5 @@ export async function GET(req: NextRequest) {
   response.cookies.set(googleCookie, "", {httpOnly: true, secure: client.secure, sameSite: "lax", maxAge: 0, path: googleCallback});
   return response;
 }
+
+export const GET = workspaceRoute(getWorkspace);

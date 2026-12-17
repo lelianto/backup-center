@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../lib/google-workspace-auth";
 import {NextRequest} from "next/server";
 import {checkOrigin, failure, json, readBody} from "../../../lib/management-http";
 import {continueWorkflow, startWorkflow, workflowInventory} from "../../../lib/workflows";
@@ -5,7 +6,7 @@ import {continueWorkflow, startWorkflow, workflowInventory} from "../../../lib/w
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export function GET() {
+function getWorkspace() {
   try {
     return json(workflowInventory());
   } catch (error) {
@@ -13,7 +14,7 @@ export function GET() {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function postWorkspace(req: NextRequest) {
   try {
     checkOrigin(req, "manage");
     const body = await readBody(req);
@@ -22,3 +23,7 @@ export async function POST(req: NextRequest) {
     return failure(error, "The workflow could not start.");
   }
 }
+
+export const GET = workspaceRoute(getWorkspace);
+
+export const POST = workspaceRoute(postWorkspace);

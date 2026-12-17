@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {managedConnections, managedEnabled, managedTrigger, type ManagedConnection} from "./managed-connections";
 import {RequestError} from "./request-error";
+import {googleWorkspaces} from "./workspace-context";
 export {RequestError} from "./request-error";
 
 type Database = {
@@ -40,6 +41,7 @@ function secret(name: unknown) {
 }
 
 export function configuredDatabases(): Database[] {
+  if (googleWorkspaces()) return [];
   const config = dbraftEnv("DATABASES_FILE");
   if (!config) {
     const target = dbraftEnv("PUBLIC_URL");

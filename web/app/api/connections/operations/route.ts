@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../../lib/google-workspace-auth";
 import {mkdtemp, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -9,7 +10,7 @@ import {RequestError} from "../../../../lib/request-error";
 
 export const runtime = "nodejs";
 
-export async function POST(req: NextRequest) {
+async function postWorkspace(req: NextRequest) {
   let dir: string | undefined;
   try {
     checkOrigin(req, "manage");
@@ -41,3 +42,5 @@ export async function POST(req: NextRequest) {
     if (dir) await rm(dir, {recursive: true, force: true}).catch(() => {});
   }
 }
+
+export const POST = workspaceRoute(postWorkspace);

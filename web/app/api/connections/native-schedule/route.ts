@@ -1,3 +1,4 @@
+import {workspaceRoute} from "../../../../lib/google-workspace-auth";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {NextRequest} from "next/server";
@@ -58,7 +59,7 @@ async function parseSchedule(body: Record<string, unknown>, signal: AbortSignal)
   return kind === "cron" ? {kind, expression: value, timezone} : {kind, expression: value};
 }
 
-export async function GET(req: NextRequest) {
+async function getWorkspace(req: NextRequest) {
   try {
     return json(await status(connectionFor(req)));
   } catch (error) {
@@ -66,7 +67,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function postWorkspace(req: NextRequest) {
   try {
     checkOrigin(req, "manage");
     const connection = connectionFor(req);
@@ -79,3 +80,7 @@ export async function POST(req: NextRequest) {
     return failure(error, "Native schedule settings could not be saved.");
   }
 }
+
+export const GET = workspaceRoute(getWorkspace);
+
+export const POST = workspaceRoute(postWorkspace);

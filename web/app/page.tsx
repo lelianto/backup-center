@@ -2,6 +2,7 @@ import type {Metadata} from "next";
 import Dashboard from "../components/dashboard";
 import Landing from "../components/landing";
 import {dbraftEnv} from "../lib/env";
+import {googleWorkspaces} from "../lib/workspace-context";
 
 export const dynamic = "force-dynamic";
 
@@ -17,5 +18,6 @@ export function generateMetadata(): Metadata {
 }
 
 export default function Page() {
-  return dbraftEnv("PUBLIC_LANDING") === "1" ? <Landing/> : <Dashboard/>;
+  return dbraftEnv("PUBLIC_LANDING") === "1" ? <Landing googleSignup={googleWorkspaces()}/>
+    : <Dashboard googleSignOut={googleWorkspaces()} personalWorkspace={googleWorkspaces()}/>;
 }
