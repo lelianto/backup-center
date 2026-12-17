@@ -7,6 +7,7 @@ import {store} from "./store";
 
 export type ConnectionProvider = "postgres" | "supabase" | "neon" | "mongo";
 export type ConnectionSettings = {name: string; provider: ConnectionProvider; url: string; ca?: string};
+export type NativeSchedule = {kind: "cron"; expression: string; timezone: string} | {kind: "interval"; expression: string};
 export type ManagedConnection = ConnectionSettings & {
   id: string;
   workerToken: string;
@@ -15,6 +16,7 @@ export type ManagedConnection = ConnectionSettings & {
   revision: number;
   storage?: ManagedStorage;
   sendmqKey?: string;
+  nativeSchedule?: NativeSchedule;
   alerts?: {webhook: string; bearer?: string; maxAgeSeconds?: number};
 };
 export type ManagedStorage = {destination: string; recipient: string; google?: {token: string; account: string};
@@ -123,7 +125,7 @@ export function addManagedConnection(settings: ConnectionSettings) {
   return connection;
 }
 
-export function updateManagedConnection(previous: ManagedConnection, updates: Partial<Pick<ManagedConnection, "name" | "url" | "ca" | "storage" | "sendmqKey" | "alerts">>) {
+export function updateManagedConnection(previous: ManagedConnection, updates: Partial<Pick<ManagedConnection, "name" | "url" | "ca" | "storage" | "sendmqKey" | "nativeSchedule" | "alerts">>) {
   const {key, dir} = managedStore();
   const sqlite = store(dir);
   try {

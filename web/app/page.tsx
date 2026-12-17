@@ -1,26 +1,29 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import Image from "next/image";
-import {ArchiveRestore, CalendarClock, Database, LayoutGrid, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plug, Plus, ShieldCheck, Sun} from "lucide-react";
+import {Database, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck, Sun} from "lucide-react";
 import {toast, Toaster} from "sonner";
 import {Management} from "../components/management";
 import {Recovery} from "../components/recovery";
 import {Schedules} from "../components/schedules";
+import {NativeScheduleSettings} from "../components/native-schedule";
 import {Connections} from "../components/connections";
+import {PostgresWorkflows} from "../components/postgres-workflows";
 import {DashboardEmptyState} from "../components/dashboard-empty-state";
 import {Card} from "../components/ui/card";
 import {Modal, Picker} from "../components/ui/controls";
 import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
-type DatabaseOption = {id: string; name: string; type: string};
+type DatabaseOption = {id: string; name: string; type: string; executionReady?: boolean; managementReady?: boolean; scheduleReady?: boolean};
 
 const views = {
-  overview: {label: "Overview", title: "Backup overview", description: "Review backup activity, storage usage, and worker alerts.", icon: LayoutGrid},
-  connections: {label: "Connections", title: "Database connections", description: "See which databases are supported and where each connection backs up.", icon: Plug},
-  schedules: {label: "Schedules", title: "Backup schedules", description: "Manage and test automated backups through SendMQ.", icon: CalendarClock},
-  recovery: {label: "Recovery", title: "Recovery", description: "Verify encrypted backups and prepare them for offline recovery.", icon: ArchiveRestore},
-  retention: {label: "Retention", title: "Retention policy", description: "Set how many verified backups to keep and preview the effect of your policy.", icon: ShieldCheck},
+  overview: {label: "Overview", title: "Backup overview", description: "Review backup activity, storage usage, and worker alerts."},
+  connections: {label: "Connections", title: "Database connections", description: "See which databases are supported and where each connection backs up."},
+  schedules: {label: "Schedules", title: "Backup schedules", description: "Configure a worker schedule or manage SendMQ deliveries."},
+  recovery: {label: "Recovery", title: "Recovery", description: "Verify encrypted backups and prepare them for offline recovery."},
+  backup: {label: "Backup", title: "Database backups", description: "Run encrypted backups with saved connections and track verification."},
+  migration: {label: "Migration", title: "PostgreSQL migration", description: "Run a masked migration, review reconciliation, and manage cutover and rollback."},
+  retention: {label: "Retention", title: "Retention policy", description: "Set how many verified backups to keep and preview the effect of your policy."},
 } as const;
 type View = keyof typeof views;
 const viewNames = Object.keys(views) as View[];
@@ -154,7 +157,7 @@ export default function Page() {
     function syncView() {
       const hash = window.location.hash.slice(1);
       if (hash === "main-content") return;
-      setView(viewNames.find(name => name === hash) ?? "overview");
+      setView(hash === "workflows" ? "backup" : viewNames.find(name => name === hash) ?? "overview");
       setBackupOpen(false);
     }
     syncView();
@@ -176,20 +179,26 @@ export default function Page() {
   }, [inventoryVersion]);
 
   const currentView = views[view];
+  const workflow = view === "backup" || view === "migration";
+  const selected = connections.find(item => item.id === database);
+  const canRunBackup = view === "overview" && database && selected?.executionReady !== false;
+  const nativeScheduling = /^managed-[a-f0-9-]{36}$/.test(database);
+  const setup = view === "schedules" && !nativeScheduling && selected?.scheduleReady === false ? "Scheduling" :
+    (view === "overview" || view === "retention" || view === "recovery") && selected?.managementReady === false ? "Backup worker" : "";
   const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
   const SidebarIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
   return <div className="dashboard-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <aside id="dashboard-sidebar" className="dashboard-sidebar">
       <a href="#overview" className="brand-link" aria-label="DBRaft overview">
-        <Image className="brand-light" alt="" src="/brand/dbraft-logo.svg" width={139} height={43} priority unoptimized/>
-        <Image className="brand-dark" alt="" src="/brand/dbraft-logo-dark.svg" width={139} height={43} priority unoptimized/>
+        <img className="brand-light" alt="" src="/brand/dbraft-logo.svg" width={139} height={43}/>
+        <img className="brand-dark" alt="" src="/brand/dbraft-logo-dark.svg" width={139} height={43}/>
       </a>
       <nav aria-label="Dashboard" className="dashboard-nav">
         {viewNames.map(name => {
-          const {label, icon: Icon} = views[name];
-          return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={collapsed ? label : undefined}>
-            <Icon size={17} aria-hidden="true"/><span>{label}</span>
+          const {label} = views[name];
+          return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={label}>
+            <svg width="17" height="17" aria-hidden="true" focusable="false"><use href={"/icons/dashboard.svg#" + name}/></svg><span>{label}</span>
           </a>;
         })}
       </nav>
@@ -206,7 +215,7 @@ export default function Page() {
           <span className="topbar-current">{currentView.label}</span>
         </div>
         <div className="topbar-actions">
-          {connections.length > 0 && <div className="database-picker">
+          {connections.length > 0 && !workflow && <div className="database-picker">
             <label htmlFor="database-choice"><Database size={16} aria-hidden="true"/><span>Database</span></label>
             <Picker id="database-choice" value={database} onChange={setDatabase} placeholder="Select a database"
               options={connections.map(item => ({value: item.id, label: item.name + " · " + item.type}))}/>
@@ -221,26 +230,35 @@ export default function Page() {
             <h1>{currentView.title}</h1>
             <p>{currentView.description}</p>
           </div>
-          {view === "overview" && database && <button ref={backupButton} className={primaryButton} onClick={() => setBackupOpen(true)}>
+          {canRunBackup && <button ref={backupButton} className={primaryButton} onClick={() => setBackupOpen(true)}>
             <Plus size={17} aria-hidden="true"/>Run backup
           </button>}
         </header>
         {view === "connections" && <Connections database={database} onConnect={selectConnection}/>}
-        {view !== "connections" && !database && (inventoryLoaded && connections.length === 0 ?
+        {workflow && <PostgresWorkflows key={view} kind={view} database={database} onDatabaseChange={setDatabase}/>}
+        {view !== "connections" && !workflow && !database && (inventoryLoaded && connections.length === 0 ?
           <Card><DashboardEmptyState title="Connect your first database"
             description="Test a database connection, choose where to keep encrypted backups, and verify your first recovery point.">
             <a className={primaryButton} href="#connections">Start setup</a>
           </DashboardEmptyState></Card> : <p className="notice" role="status">{status || "Select a database to continue."}</p>)}
-        {view !== "connections" && database && <div key={database}>
+        {database && setup && <Card><DashboardEmptyState title={setup + " needs setup"}
+          description={setup === "Scheduling" ? "Set up the connection’s backup destination and SendMQ credentials to manage schedules." :
+            "Set up encrypted backup storage for the saved connection, or configure the management token for a host-managed worker."}>
+          <a className={primaryButton} href="#connections">Open Connections</a>
+        </DashboardEmptyState></Card>}
+        {view !== "connections" && !workflow && database && !setup && <div key={database}>
           {view === "overview" && <Management database={database} view="overview" historyVersion={historyVersion}/>}
-          {view === "schedules" && <Schedules database={database}/>}
+          {view === "schedules" && <div className="dashboard-stack">
+            {nativeScheduling && <NativeScheduleSettings database={database}/>}
+            {selected?.scheduleReady !== false && <Schedules database={database}/>}
+          </div>}
           {view === "recovery" && <Recovery database={database}/>}
           {view === "retention" && <Management database={database} view="retention" historyVersion={0}/>}
-          <BackupExecution database={database} open={backupOpen} onOpenChange={open => {
-            setBackupOpen(open);
-            if (!open) requestAnimationFrame(() => backupButton.current?.focus());
-          }} onRun={() => setHistoryVersion(version => version + 1)}/>
         </div>}
+        {canRunBackup && <BackupExecution key={database} database={database} open={backupOpen} onOpenChange={open => {
+          setBackupOpen(open);
+          if (!open) requestAnimationFrame(() => backupButton.current?.focus());
+        }} onRun={() => setHistoryVersion(version => version + 1)}/>}
       </main>
     </div>
     <Toaster position="bottom-right" theme={theme} closeButton toastOptions={{className: "dashboard-toast"}}/>

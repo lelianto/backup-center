@@ -1,0 +1,160 @@
+name: Live provider tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Provider to test
+        type: choice
+        default: all
+        options:
+          - all
+          - neon
+          - supabase
+          - managed-postgres
+          - mongodb-atlas
+  schedule:
+    - cron: '17 3 * * 2'
+
+permissions:
+  contents: read
+
+jobs:
+  neon:
+    name: Neon PostgreSQL
+    if: ${{ vars.DBRAFT_LIVE_NEON == '1' && (github.event_name == 'schedule' || github.event.inputs.provider == 'all' || github.event.inputs.provider == 'neon') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: live-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: sudo apt-get update && sudo apt-get install -y age rclone postgresql-client jq openssl
+      - run: go build -o "$RUNNER_TEMP/dbraft" ./cmd/dbraft
+      - name: Write credential files
+        env:
+          PGPASSFILE_CONTENT: ${{ secrets.NEON_PGPASSFILE }}
+          PGSSLROOTCERT_CONTENT: ${{ secrets.NEON_PGSSLROOTCERT }}
+        run: |
+          umask 077
+          printf '%s\n' "$PGPASSFILE_CONTENT" > "$RUNNER_TEMP/pgpass"
+          printf '%s\n' "$PGSSLROOTCERT_CONTENT" > "$RUNNER_TEMP/ca.crt"
+          echo "PGPASSFILE=$RUNNER_TEMP/pgpass" >> "$GITHUB_ENV"
+          echo "PGSSLROOTCERT=$RUNNER_TEMP/ca.crt" >> "$GITHUB_ENV"
+      - name: Run Neon live test
+        env:
+          DBRAFT_TEST_BIN: ${{ runner.temp }}/dbraft
+          PGHOST: ${{ secrets.NEON_PGHOST }}
+          PGPORT: '5432'
+          PGUSER: ${{ secrets.NEON_PGUSER }}
+          PGDATABASE: ${{ secrets.NEON_PGDATABASE }}
+          TARGET_PGDATABASE: ${{ secrets.NEON_TARGET_PGDATABASE }}
+        run: bash tests/live/neon.sh
+
+  supabase:
+    name: Supabase PostgreSQL
+    if: ${{ vars.DBRAFT_LIVE_SUPABASE == '1' && (github.event_name == 'schedule' || github.event.inputs.provider == 'all' || github.event.inputs.provider == 'supabase') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: live-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: sudo apt-get update && sudo apt-get install -y age rclone postgresql-client jq openssl
+      - run: go build -o "$RUNNER_TEMP/dbraft" ./cmd/dbraft
+      - name: Write credential files
+        env:
+          PGPASSFILE_CONTENT: ${{ secrets.SUPABASE_PGPASSFILE }}
+          PGSSLROOTCERT_CONTENT: ${{ secrets.SUPABASE_PGSSLROOTCERT }}
+        run: |
+          umask 077
+          printf '%s\n' "$PGPASSFILE_CONTENT" > "$RUNNER_TEMP/pgpass"
+          printf '%s\n' "$PGSSLROOTCERT_CONTENT" > "$RUNNER_TEMP/ca.crt"
+          echo "PGPASSFILE=$RUNNER_TEMP/pgpass" >> "$GITHUB_ENV"
+          echo "PGSSLROOTCERT=$RUNNER_TEMP/ca.crt" >> "$GITHUB_ENV"
+      - name: Run Supabase live test
+        env:
+          DBRAFT_TEST_BIN: ${{ runner.temp }}/dbraft
+          PGHOST: ${{ secrets.SUPABASE_PGHOST }}
+          PGPORT: ${{ secrets.SUPABASE_PGPORT }}
+          PGUSER: ${{ secrets.SUPABASE_PGUSER }}
+          PGDATABASE: ${{ secrets.SUPABASE_PGDATABASE }}
+          TARGET_PGDATABASE: ${{ secrets.SUPABASE_TARGET_PGDATABASE }}
+        run: bash tests/live/supabase.sh
+
+  managed-postgres:
+    name: Managed PostgreSQL (RDS, Aurora, Cloud SQL, Azure)
+    if: ${{ vars.DBRAFT_LIVE_POSTGRES == '1' && (github.event_name == 'schedule' || github.event.inputs.provider == 'all' || github.event.inputs.provider == 'managed-postgres') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: live-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: sudo apt-get update && sudo apt-get install -y age rclone postgresql-client jq openssl
+      - run: go build -o "$RUNNER_TEMP/dbraft" ./cmd/dbraft
+      - name: Write credential files
+        env:
+          PGPASSFILE_CONTENT: ${{ secrets.POSTGRES_PGPASSFILE }}
+          PGSSLROOTCERT_CONTENT: ${{ secrets.POSTGRES_PGSSLROOTCERT }}
+        run: |
+          umask 077
+          printf '%s\n' "$PGPASSFILE_CONTENT" > "$RUNNER_TEMP/pgpass"
+          printf '%s\n' "$PGSSLROOTCERT_CONTENT" > "$RUNNER_TEMP/ca.crt"
+          echo "PGPASSFILE=$RUNNER_TEMP/pgpass" >> "$GITHUB_ENV"
+          echo "PGSSLROOTCERT=$RUNNER_TEMP/ca.crt" >> "$GITHUB_ENV"
+      - name: Run managed PostgreSQL live test
+        env:
+          DBRAFT_TEST_BIN: ${{ runner.temp }}/dbraft
+          DBRAFT_LIVE_PROVIDER: ${{ secrets.POSTGRES_PROVIDER_LABEL }}
+          PGHOST: ${{ secrets.POSTGRES_PGHOST }}
+          PGPORT: ${{ secrets.POSTGRES_PGPORT }}
+          PGUSER: ${{ secrets.POSTGRES_PGUSER }}
+          PGDATABASE: ${{ secrets.POSTGRES_PGDATABASE }}
+          TARGET_PGDATABASE: ${{ secrets.POSTGRES_TARGET_PGDATABASE }}
+        run: bash tests/live/postgres.sh
+
+  mongodb-atlas:
+    name: MongoDB Atlas
+    if: ${{ vars.DBRAFT_LIVE_MONGO == '1' && (github.event_name == 'schedule' || github.event.inputs.provider == 'all' || github.event.inputs.provider == 'mongodb-atlas') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: live-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: sudo apt-get update && sudo apt-get install -y age rclone jq openssl
+      - name: Install MongoDB tools
+        run: |
+          curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+          echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/ubuntu $(lsb_release -cs)/mongodb-org/8.0 multiverse" | sudo tee /etc/apt/sources.list.d/mongodb-org-8.0.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y mongodb-mongosh mongodb-database-tools
+      - run: go build -o "$RUNNER_TEMP/dbraft" ./cmd/dbraft
+      - name: Run MongoDB Atlas live test
+        env:
+          DBRAFT_TEST_BIN: ${{ runner.temp }}/dbraft
+          DBRAFT_LIVE_PROVIDER: mongodb-atlas
+          DBRAFT_MONGO_URI: ${{ secrets.MONGO_ATLAS_URI }}
+          DBRAFT_MONGO_TARGET_URI: ${{ secrets.MONGO_ATLAS_TARGET_URI }}
+        run: bash tests/live/mongo.sh

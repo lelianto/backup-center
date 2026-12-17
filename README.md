@@ -35,8 +35,20 @@ The command prints the path, size, and SHA-256 of the new file as JSON. Pick a n
 | [Neon PostgreSQL](docs/postgresql.md) | `dbraft postgres -output backups/neon.dump` | `pg_restore` over a direct PostgreSQL connection |
 | [Supabase PostgreSQL](docs/postgresql.md) | `dbraft supabase -output backups/supabase.dump` | `pg_restore` for the accessible PostgreSQL objects in the archive |
 | [MongoDB](docs/mongodb.md) | `dbraft mongo -output backups/mongo.archive.gz` | `mongorestore --gzip` for the compressed archive |
+| [SQLite](docs/sqlite.md) | `dbraft sqlite -output backups/sqlite.db` | `sqlite3` restore into a new database file |
+| [MySQL and MariaDB](docs/mysql.md) | `dbraft mysql -output backups/mysql.sql` | `mysql` or `mariadb` client for the SQL dump |
 
-Recover each archive with a compatible database engine. Moving data between MongoDB and PostgreSQL requires a separate migration. MySQL and other engines currently require their own backup and restore tooling.
+Recover each archive with a compatible database engine. Moving data between database engines requires a separate migration. Other engines currently require their own backup and restore tooling. [Live restore results for SQLite, MySQL, and MariaDB](docs/validation.md#uji-live-otomatis)
+
+## Plan 1 and Plan 2 validation
+
+| Plan | Workflows exercised with synthetic data |
+| --- | --- |
+| Plan 1 — Backup and recovery | PostgreSQL selective export with dependency checks, encrypted backup to a local rclone remote, restore into an empty PostgreSQL database, and cron and interval backups restored from that remote. The drills also cover Supabase and Neon metadata via mock HTTP APIs and MongoDB metadata plus native restore using a local MongoDB instance. |
+| Plan 2 — PostgreSQL migration | Export and verification, masking in scratch databases, transactional restore and reconciliation, resume after interruption, and libpq service-file cutover and rollback. Regression cases cover cascade and trigger side effects during masking and changed view definitions before rollback. |
+
+Live Neon and Supabase PostgreSQL were also tested with synthetic data for selective backup, restore, checkpoint resume, and libpq cutover and rollback. See the [validation report](docs/validation-plan-1-2.md) for commands, versions, assertions, and coverage limits. See the [PostgreSQL migration guide](docs/postgresql-migration.md) for target and cutover requirements.
+
 
 ## Run the dashboard locally
 
@@ -71,7 +83,11 @@ From an empty dashboard, choose **Start setup**. The **Backup setup guide** in *
 | **Backup storage** | Connect Google Drive through OAuth, configure S3-compatible storage, or select an existing rclone remote. Enter an age recipient or generate an age identity and download it for safekeeping. |
 | **Overview and Schedules** | See the selected connection's destination and the combined size of its encrypted archives and manifests. Provider or disk quota appears separately when available. Run a backup with an optional execution ID and timeout. Connect a scoped SendMQ key, create a paused schedule, run a trial, activate after the worker succeeds, pause, or cancel. |
 | **Backup tools and Recovery** | Check the configuration, download a database dump, copy an existing dump entirely in the browser, verify a recovery point or local manifest, download a decrypted dump, or restore into a separate empty managed database. |
+| **Backup** | Choose a provider and use its saved source and destination for an encrypted backup. Choose full or selective PostgreSQL scope and follow progress through export, upload, and verification. |
+| **Migration** | Choose a source provider and use three saved PostgreSQL connections for source, empty target, and isolated scratch. Upload a masking policy, monitor reconciliation, resume a checkpoint, and confirm libpq cutover or rollback. |
 | **Retention and alerts** | Set a retention policy, preview eligible backups, and explicitly confirm deletion. Configure and test an HTTPS webhook for failures, stalled workers, and overdue scheduled backups. |
+
+In Backup, hosted connections and MongoDB offer provider metadata when configured. In Schedules, choose a managed connection to configure the local worker with cron or an interval and inspect recent backup runs. [Metadata and worker schedule setup](docs/dashboard.md#backup-metadata-and-worker-schedules)
 
 Managed connection credentials are encrypted at rest. Each managed connection uses a loopback-only worker and a dedicated storage prefix. Keep the dashboard and worker management routes private. Use the delivery-only proxy for SendMQ and keep its delivery credential separate from management access. Never commit a database URL containing a password, a dump, OAuth tokens, or an encryption key. [Worker isolation](docs/isolation.md) · [Managed SendMQ proxy](deploy/managed-trigger.caddy)
 
@@ -101,7 +117,7 @@ export DBRAFT_REMOTE='gdrive:dbraft/postgres'
 ./dbraft backup -source postgres
 ```
 
-Use `-source supabase` or `-source mongo` for the corresponding database and its own remote folder. `check-config` checks the local tools, key, age recipient, and rclone configuration. `backup` encrypts the export before upload, reads the ciphertext back to verify it, and uploads the signed manifest. Save the `ID` from the JSON output. `Path` and `Manifest` identify the `.age` archive and `.age.json` sidecar in Drive.
+Use `-source supabase`, `-source mongo`, `-source sqlite`, `-source mysql`, or `-source mariadb` for the corresponding database and its own remote folder. `check-config` checks the local tools, key, age recipient, and rclone configuration. `backup` encrypts the export before upload, reads the ciphertext back to verify it, and uploads the signed manifest. Save the `ID` from the JSON output. `Path` and `Manifest` identify the `.age` archive and `.age.json` sidecar in Drive.
 
 ## Restore from Google Drive
 
@@ -130,11 +146,11 @@ mongorestore --config /secure/disposable-target.yml --gzip \
   --archive="$restore_dir/recovered.archive.gz" --stopOnError
 ```
 
-Check representative rows or documents before relying on the backup. [Recovery guide](docs/recovery.md)
+Check representative rows or documents before relying on the backup. For SQLite restore into a new file and MySQL/MariaDB restore with the `mysql` client, see [SQLite](docs/sqlite.md) and [MySQL and MariaDB](docs/mysql.md). [Recovery guide](docs/recovery.md)
 
 ## Validation results
 
-Dashboard staging and integration tests ran on December 16, 2026 with synthetic data.
+Dashboard staging and integration tests ran on December 16, 2026 with synthetic data. The dated evidence log is in [docs/validation.md](docs/validation.md). Live provider test scripts and CI setup are in [docs/live-testing.md](docs/live-testing.md).
 
 The Google Drive check listed the staged backup directly through rclone's `drive` backend. The folder contained the `.age` ciphertext and its `.age.json` signed manifest. The size recorded in the manifest matched the ciphertext in Drive, and the dashboard verified the same backup. For managed Google Drive connections, **Open in Google Drive** opens the backup folder from **Backup storage** or **Recovery**.
 
@@ -251,12 +267,13 @@ In the SQL Editor of a separate Supabase test project, execute the generated fix
 
 - Run `bash tests/restore-drill.sh` for PostgreSQL TLS, encrypted backup and restore, archive tamper rejection, worker supervision and restart, delivery replay, freshness, and backup failure alerts. [PostgreSQL drill prerequisites](docs/recovery.md)
 - Run `bash tests/mongo-restore-drill.sh` for the MongoDB round trip with rclone's local backend and a disposable loopback MongoDB instance. It compares both restored documents with the fixture. [MongoDB drill prerequisites](docs/mongodb.md)
+- Run `bash tests/live/sqlite.sh` for the SQLite live test with concurrent writes, and `bash tests/live/mysql.sh` for MySQL or MariaDB against an empty disposable target. [Live testing](docs/live-testing.md)
 - Run `bash tests/trigger-proxy.sh` for the Caddy delivery route and public/private route isolation. [Worker CI](.github/workflows/ci.yml)
 - Run `go test ./...`, `go vet ./...`, and `go test -race ./...`. From `web`, run `npm run build`, `npm run typecheck`, and `npm test`. Run `npx playwright install --only-shell chromium` followed by `DBRAFT_BROWSER_TEST=1 npm test` for the browser tests. [Dashboard CI](.github/workflows/web.yml)
 
 ## Roadmap
 
-See the [roadmap](docs/roadmap.md) for available features and planned improvements.
+See the [roadmap](docs/roadmap.md) for available features and the [development plan](docs/development-plan.md) for phased direction, provider test requirements, and AWS support.
 
 ## Contributing
 

@@ -54,6 +54,7 @@ fi
 export DBRAFT_MONGO_CONFIG="$fixture/mongodump.yml"
 printf 'uri: "mongodb://127.0.0.1:%s/drill_source?directConnection=true&serverSelectionTimeoutMS=1000"\n' \
   "$port" >"$DBRAFT_MONGO_CONFIG"
+unset DBRAFT_MANIFEST_KEYRING_FILE
 export DBRAFT_MANIFEST_KEY_FILE="$fixture/manifest.key"
 openssl rand -out "$DBRAFT_MANIFEST_KEY_FILE" 32
 age-keygen -o "$fixture/identity" 2>"$fixture/age.log"
@@ -75,3 +76,45 @@ actual="$(mongosh "$fixture_uri" --norc --quiet --eval '
 ')"
 [[ "$actual" == '1:first-fixture|2:second-fixture' ]]
 printf 'MongoDB restore drill passed. Both fixture documents were recovered from the encrypted backup.\n'
+
+mongosh "$fixture_uri" --norc --quiet --eval '
+  const fixture = db.getSiblingDB("drill_source");
+  fixture.records.createIndex({value: 1}, {name: "fixture_value"});
+  if (!fixture.runCommand({collMod: "records", validator: {value: {$type: "string"}}}).ok) quit(1);
+  fixture.createView("record_view", "records", []);
+  fixture.createCollection("measurements", {timeseries: {timeField: "observedAt"}});
+' >/dev/null
+metadata_result="$("$dbraft" backup -source mongo -metadata mongodb)"
+metadata_id="$(jq -er '.ID' <<<"$metadata_result")"
+"$dbraft" restore-archive -id "$metadata_id" -identity "$fixture/identity" \
+  -output "$fixture/recovered-metadata.zip" >/dev/null
+python3 - "$fixture" <<'PY'
+import json
+from pathlib import Path
+import sys
+import zipfile
+
+fixture = Path(sys.argv[1])
+with zipfile.ZipFile(fixture / "recovered-metadata.zip") as bundle:
+    assert set(bundle.namelist()) == {"provider-metadata.json", "database.archive.gz"}
+    data = json.loads(bundle.read("provider-metadata.json"))
+    assert data["provider"] == "mongodb"
+    inventory = data["resources"]
+    assert inventory["database"] == "drill_source"
+    assert "fixture_value" in inventory["indexes"]["records"]
+    assert json.loads(inventory["validators"]["records"]) == {"value": {"$type": "string"}}
+    assert "record_view" in inventory["views"]
+    assert "measurements" in inventory["time_series_collections"]
+    assert "mongodb://" not in json.dumps(data)
+PY
+"$dbraft" restore-archive -id "$metadata_id" -identity "$fixture/identity" \
+  -native mongo -output "$fixture/database.archive.gz" >/dev/null
+mongorestore --uri "$fixture_uri" --gzip --archive="$fixture/database.archive.gz" \
+  --nsInclude 'drill_source.records' --nsFrom 'drill_source.*' --nsTo 'drill_metadata_target.*' \
+  --stopOnError >"$fixture/metadata-restore.log" 2>&1 \
+  || { cat "$fixture/metadata-restore.log" >&2; exit 1; }
+mongosh "$fixture_uri" --norc --quiet --eval '
+  const restored = db.getSiblingDB("drill_metadata_target").records;
+  if (restored.countDocuments() !== 2 || !restored.getIndexes().some(i => i.name === "fixture_value")) quit(1);
+' >/dev/null
+printf 'MongoDB metadata backup drill passed. Inventory and native archive restored.\n'

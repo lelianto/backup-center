@@ -107,7 +107,7 @@ export function Connections({database, onConnect}: {database: string; onConnect:
 
   return <div className="dashboard-stack">
     {inventory && <>
-      <SupportedDatabases connections={[...inventory.connections, ...workers]} enabled={inventory.enabled} onConnect={openForm}/>
+      <SupportedDatabases connections={inventory.connections} enabled={inventory.enabled} onConnect={openForm}/>
       <ConnectionDirectory connections={inventory.connections} workers={workers} backends={inventory.backends ?? {}} active={database}
         onManage={id => {onConnect(id); requestAnimationFrame(() => document.getElementById("managed-connection")?.focus());}}
         onView={onConnect}/>
@@ -155,7 +155,7 @@ export function Connections({database, onConnect}: {database: string; onConnect:
           <button className={secondaryButton} disabled={busy} onClick={() => openForm(managed.provider, undefined, managed)}>Add another destination</button>
         </div>
       </div>
-      <ConnectionSetup connection={managed} onUpdate={update}/>
+      <ConnectionSetup connection={managed} onUpdate={connection => {update(connection); onConnect(connection.id);}}/>
       <ConnectionTools connection={managed} connections={inventory.connections}/>
       <ConnectionAlerts database={managed.id}/>
     </section>}
