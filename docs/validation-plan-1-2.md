@@ -25,3 +25,9 @@ The 2026-12-17 Ubuntu WSL run passed all five commands above with Go 1.26.8, Pos
 | P2 regression | The PostgreSQL drill changes a view after cutover, checks that rollback refuses the drift and keeps the route on target, then restores the definition and checks that rollback switches the route back to source. |
 
 Coverage uses synthetic fixtures. Hosted API behavior was exercised with mocks. This validation covers a local rclone backend and libpq service-file routing. Live provider access, cloud storage behavior, and application-specific traffic draining require their own tests.
+
+## Dashboard integration check
+
+A Chrome session against the Ubuntu WSL dashboard used three saved synthetic PostgreSQL connections and a local rclone remote. The session verified that a connection without backup storage shows the setup empty state, submitted a selective backup, and observed its verified backup ID and stage states. The backup restored two fixture rows into a separate empty database.
+
+The Migration page submitted the masking policy, showed all six stages complete, and displayed the committed reconciliation result. The API rejected a cutover request without confirmation. Chrome then confirmed cutover and rollback and observed their respective target and source route states. A PostgreSQL query checked that the two target emails were masked. The dashboard's authenticated API suite also exercises the saved-connection backup path and its stage response.

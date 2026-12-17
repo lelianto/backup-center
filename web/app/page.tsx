@@ -13,14 +13,15 @@ import {Card} from "../components/ui/card";
 import {Modal, Picker} from "../components/ui/controls";
 import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
-type DatabaseOption = {id: string; name: string; type: string};
+type DatabaseOption = {id: string; name: string; type: string; managementReady?: boolean; scheduleReady?: boolean};
 
 const views = {
   overview: {label: "Overview", title: "Backup overview", description: "Review backup activity, storage usage, and worker alerts."},
   connections: {label: "Connections", title: "Database connections", description: "See which databases are supported and where each connection backs up."},
   schedules: {label: "Schedules", title: "Backup schedules", description: "Manage and test automated backups through SendMQ."},
   recovery: {label: "Recovery", title: "Recovery", description: "Verify encrypted backups and prepare them for offline recovery."},
-  workflows: {label: "Workflows", title: "PostgreSQL workflows", description: "Prepare backup, recovery, and migration commands for your DBRaft host."},
+  backup: {label: "Backup", title: "Database backups", description: "Run encrypted backups with saved connections and track verification."},
+  migration: {label: "Migration", title: "PostgreSQL migration", description: "Run a masked migration, review reconciliation, and manage cutover and rollback."},
   retention: {label: "Retention", title: "Retention policy", description: "Set how many verified backups to keep and preview the effect of your policy."},
 } as const;
 type View = keyof typeof views;
@@ -155,7 +156,7 @@ export default function Page() {
     function syncView() {
       const hash = window.location.hash.slice(1);
       if (hash === "main-content") return;
-      setView(viewNames.find(name => name === hash) ?? "overview");
+      setView(hash === "workflows" ? "backup" : viewNames.find(name => name === hash) ?? "overview");
       setBackupOpen(false);
     }
     syncView();
@@ -177,6 +178,10 @@ export default function Page() {
   }, [inventoryVersion]);
 
   const currentView = views[view];
+  const workflow = view === "backup" || view === "migration";
+  const selected = connections.find(item => item.id === database);
+  const setup = view === "schedules" && selected?.scheduleReady === false ? "Scheduling" :
+    (view === "overview" || view === "retention" || view === "recovery") && selected?.managementReady === false ? "Backup worker" : "";
   const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
   const SidebarIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
   return <div className="dashboard-shell">
@@ -222,18 +227,23 @@ export default function Page() {
             <h1>{currentView.title}</h1>
             <p>{currentView.description}</p>
           </div>
-          {view === "overview" && database && <button ref={backupButton} className={primaryButton} onClick={() => setBackupOpen(true)}>
+          {view === "overview" && database && !setup && <button ref={backupButton} className={primaryButton} onClick={() => setBackupOpen(true)}>
             <Plus size={17} aria-hidden="true"/>Run backup
           </button>}
         </header>
         {view === "connections" && <Connections database={database} onConnect={selectConnection}/>}
-        {view === "workflows" && <PostgresWorkflows/>}
-        {view !== "connections" && view !== "workflows" && !database && (inventoryLoaded && connections.length === 0 ?
+        {workflow && <PostgresWorkflows key={view} kind={view} database={database} onDatabaseChange={setDatabase}/>}
+        {view !== "connections" && !workflow && !database && (inventoryLoaded && connections.length === 0 ?
           <Card><DashboardEmptyState title="Connect your first database"
             description="Test a database connection, choose where to keep encrypted backups, and verify your first recovery point.">
             <a className={primaryButton} href="#connections">Start setup</a>
           </DashboardEmptyState></Card> : <p className="notice" role="status">{status || "Select a database to continue."}</p>)}
-        {view !== "connections" && view !== "workflows" && database && <div key={database}>
+        {database && setup && <Card><DashboardEmptyState title={setup + " needs setup"}
+          description={setup === "Scheduling" ? "Set up the connection’s backup destination and SendMQ credentials to manage schedules." :
+            "Set up encrypted backup storage for the saved connection, or configure the management token for a host-managed worker."}>
+          <a className={primaryButton} href="#connections">Open Connections</a>
+        </DashboardEmptyState></Card>}
+        {view !== "connections" && !workflow && database && !setup && <div key={database}>
           {view === "overview" && <Management database={database} view="overview" historyVersion={historyVersion}/>}
           {view === "schedules" && <Schedules database={database}/>}
           {view === "recovery" && <Recovery database={database}/>}

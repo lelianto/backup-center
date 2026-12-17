@@ -16,6 +16,7 @@ import (
 
 	"github.com/lelianto/dbraft/internal/backup"
 	"github.com/lelianto/dbraft/internal/storage"
+	"github.com/lelianto/dbraft/internal/workflow"
 )
 
 type encryptedSource struct {
@@ -89,6 +90,7 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 	}
 	defer os.RemoveAll(dir)
 	local := filepath.Join(dir, name)
+	workflow.Stage("export")
 	result, err := backup.Run(ctx, encryptedSource{src, recipient}, local)
 	if err != nil {
 		return backup.Result{}, err
@@ -98,6 +100,7 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 			return backup.Result{}, err
 		}
 	}
+	workflow.Stage("upload")
 	spec := storage.ObjectSpec{Key: name, Bytes: result.Bytes, SHA256: result.SHA256, Encrypted: true, Encryption: "age"}
 	if err = backend.PutEncryptedFile(ctx, spec, local); err != nil {
 		return backup.Result{}, fmt.Errorf("encrypted upload failed: %w", err)
@@ -105,6 +108,7 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 	result.Path = target
 	m := Manifest{Path: target, Bytes: result.Bytes, SHA256: result.SHA256}
 	m.Version = 1
+	workflow.Stage("verify")
 	if err := verifyBytes(ctx, m); err != nil {
 		return backup.Result{}, err
 	}

@@ -1,199 +1,250 @@
 "use client";
 
-import {useState, type FormEvent} from "react";
-import {Copy, Terminal} from "lucide-react";
-import {toast} from "sonner";
+import {useCallback, useEffect, useState, type FormEvent} from "react";
+import {ArrowRightLeft, DatabaseBackup, RefreshCw} from "lucide-react";
 import {Card} from "./ui/card";
-import {Picker} from "./ui/controls";
-import {field, primaryButton, secondaryButton} from "../lib/dashboard-client";
+import {Modal, Picker} from "./ui/controls";
+import {DashboardEmptyState} from "./dashboard-empty-state";
+import {dashboardRequest, dangerButton, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
-const workflows = [
-  {value: "backup", label: "Encrypted backup"},
-  {value: "restore", label: "Restore into PostgreSQL"},
-  {value: "schedule", label: "Local backup schedule"},
-  {value: "migrate", label: "Migrate with masking"},
-  {value: "resume", label: "Resume migration"},
-  {value: "migrate-route", label: "Initialize migration route"},
-  {value: "migrate-cutover", label: "Cut over to target"},
-  {value: "migrate-rollback", label: "Roll back to source"},
-];
-const dumpModes = [
+type Kind = "backup" | "migration";
+type Connection = {id: string; name: string; provider: string; storageReady: boolean};
+type Run = {
+  id: string; kind: Kind; source: {id: string; name: string}; target?: {name: string}; scratch?: {name: string};
+  started: string; state: "running" | "succeeded" | "failed"; stage: string; steps: string[];
+  action: string; reconciled?: boolean; active?: "source" | "target"; canResume: boolean;
+  message?: string; backupID?: string; serviceFile?: string;
+};
+const endpoint = "/api/workflows";
+const labels: Record<string, string> = {
+  prepare: "Prepare saved connections",
+  export: "Export database",
+  upload: "Upload encrypted archive",
+  verify: "Verify archive and publish signed manifest",
+  "verify-source": "Verify source archive",
+  mask: "Stage and mask data in scratch",
+  restore: "Restore masked archive into target",
+  reconcile: "Reconcile and commit",
+  "check-route": "Check checkpoint and database state",
+  "switch-route": "Update libpq service file",
+};
+const backupModes = [
   {value: "full", label: "Full"},
   {value: "selective", label: "Selective"},
   {value: "schema-only", label: "Schema only"},
   {value: "data-only", label: "Data only"},
 ];
 
-function shellQuote(value: string) {
-  return "'" + value.replaceAll("'", "'\"'\"'") + "'";
-}
-
-function CommandInput({name, label, placeholder, required = true}: {
-  name: string; label: string; placeholder: string; required?: boolean;
+export function PostgresWorkflows({kind, database, onDatabaseChange}: {
+  kind: Kind; database: string; onDatabaseChange: (value: string) => void;
 }) {
-  return <label className="grid gap-1.5">
-    <span>{label}</span>
-    <input className={field} name={name} placeholder={placeholder} required={required} autoComplete="off"/>
-  </label>;
-}
-
-export function PostgresWorkflows() {
-  const [workflow, setWorkflow] = useState("backup");
-  const [mode, setMode] = useState("full");
-  const [scope, setScope] = useState("table");
-  const [schedule, setSchedule] = useState("interval");
-  const [source, setSource] = useState("postgres");
-  const [metadata, setMetadata] = useState("none");
-  const [command, setCommand] = useState("");
+  const [inventory, setInventory] = useState<{connections: Connection[]; runs: Run[]}>();
+  const [runID, setRunID] = useState("");
   const [error, setError] = useState("");
-  const switching = workflow === "migrate-cutover" || workflow === "migrate-rollback";
-  const migrating = !["backup", "restore", "schedule"].includes(workflow);
+  const [busy, setBusy] = useState(false);
+  const [target, setTarget] = useState("");
+  const [scratch, setScratch] = useState("");
+  const [mode, setMode] = useState("full");
+  const [selector, setSelector] = useState("table");
+  const [confirmation, setConfirmation] = useState<"cutover" | "rollback">();
+  const [confirmationText, setConfirmationText] = useState("");
+  const [quiesced, setQuiesced] = useState(false);
 
-  function clearResult() {
-    setCommand("");
-    setError("");
-  }
-
-  function prepare(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    clearResult();
-    const values = new FormData(event.currentTarget);
-    const read = (name: string) => String(values.get(name) ?? "");
-    const parts = ["dbraft", workflow === "resume" ? "migrate" : workflow];
-    const add = (flag: string, value: string) => parts.push(flag, shellQuote(value));
-
-    if (workflow === "backup") {
-      add("-source", source);
-      add("-mode", mode);
-      if (metadata !== "none") add("-metadata", metadata);
-      if (mode !== "full") {
-        const objects = read("objects").split(",").map(value => value.trim()).filter(Boolean);
-        if (mode === "selective" && objects.length === 0) {
-          setError("Enter at least one schema or table for a selective backup.");
-          return;
-        }
-        const identifier = /^[A-Za-z_][A-Za-z0-9_$]*$/;
-        const valid = objects.every(object => {
-          const names = object.split(".");
-          if (!names.every(name => identifier.test(name))) return false;
-          if (scope === "schema") return names.length === 1;
-          return names.length === 2 || (names.length === 1 && !values.has("dependencies"));
-        });
-        if (!valid) {
-          setError(scope === "table" ? "Use valid table names. Include the schema when requesting dependencies." : "Use unqualified schema names.");
-          return;
-        }
-        for (const object of objects) add("-" + scope, object);
-        if (objects.length && values.has("dependencies")) parts.push("-include-dependencies");
-      }
-    } else if (workflow === "schedule") {
-      const key = schedule === "cron" ? "DBRAFT_SCHEDULE_CRON" : "DBRAFT_SCHEDULE_INTERVAL";
-      const other = schedule === "cron" ? "DBRAFT_SCHEDULE_INTERVAL" : "DBRAFT_SCHEDULE_CRON";
-      const timezone = schedule === "interval" ? "DBRAFT_SCHEDULE_TIMEZONE= " : "";
-      setCommand(other + "= " + timezone + key + "=" + shellQuote(read("schedule")) + " dbraft serve");
-      return;
-    } else {
-      add("-target-db", read("target"));
-      if (workflow === "restore") {
-        add("-id", read("backup"));
-        add("-identity", read("identity"));
-      } else {
-        add("-mask-policy", read("policy"));
-        if (read("checkpoint")) add("-checkpoint-dir", read("checkpoint"));
-        if (workflow === "resume") parts.push("-resume");
-        if (switching) parts.push("-confirm-quiesced");
-      }
-    }
-    setCommand(parts.join(" "));
-  }
-
-  async function copyCommand() {
+  const load = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(command);
-      toast.success("Command copied");
-    } catch {
-      toast.error("Select the command to copy it manually");
+      const result = await dashboardRequest<{connections: Connection[]; runs: Run[]}>(endpoint);
+      setInventory(result);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+    const poller = setInterval(() => void load(), 2000);
+    return () => clearInterval(poller);
+  }, [load]);
+
+  const runs = inventory?.runs.filter(run => run.kind === kind) ?? [];
+  const run = runs.find(item => item.id === runID) ?? runs[0];
+  const connections = inventory?.connections.filter(item => kind === "backup" || item.provider !== "mongo") ?? [];
+  const source = connections.find(item => item.id === database);
+  const backup = kind === "backup";
+  const options = connections.map(item => ({value: item.id, label: item.name + " · " + item.provider}));
+  const targetAvailable = target && options.some(option => option.value === target && target !== database);
+  const scratchAvailable = scratch && options.some(option => option.value === scratch && scratch !== database && scratch !== target);
+
+  async function submit(body: object) {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await dashboardRequest<Run>(endpoint, body);
+      setRunID(next.id);
+      setInventory(current => current && {...current, runs: [next, ...current.runs.filter(item => item.id !== next.id)]});
+      setConfirmation(undefined);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
-  return <div className="grid max-w-3xl gap-5">
-    <Card className="space-y-5">
-      <div className="grid max-w-sm gap-1.5">
-        <label htmlFor="postgres-workflow">Workflow</label>
-        <Picker placeholder="Select an option" id="postgres-workflow" value={workflow} options={workflows} onChange={value => {
-          setWorkflow(value);
-          clearResult();
-        }}/>
-      </div>
-      <p className="text-sm text-raft-muted">Run the command in a POSIX shell on your DBRaft host. Use paths from that host and keep credentials in its configuration.</p>
-      <form key={workflow} className="dashboard-form grid gap-4" onSubmit={prepare} onChange={clearResult}>
-        {workflow === "backup" && <>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="grid gap-1.5">
-              <label htmlFor="workflow-source">PostgreSQL provider</label>
-              <Picker placeholder="Select an option" id="workflow-source" value={source} options={[
-                {value: "postgres", label: "PostgreSQL / Neon"}, {value: "supabase", label: "Supabase"},
-              ]} onChange={value => {setSource(value); setMetadata("none"); clearResult();}}/>
-            </div>
-            <div className="grid gap-1.5">
-              <label htmlFor="workflow-mode">Dump mode</label>
-              <Picker placeholder="Select an option" id="workflow-mode" value={mode} options={dumpModes} onChange={value => {setMode(value); clearResult();}}/>
-            </div>
-          </div>
-          <div className="grid max-w-sm gap-1.5">
-            <label htmlFor="workflow-metadata">Provider inventory</label>
-            <Picker placeholder="Select an option" id="workflow-metadata" value={metadata} options={[
-              {value: "none", label: "Skip inventory"},
-              source === "supabase" ? {value: "supabase", label: "Supabase"} : {value: "neon", label: "Neon"},
-            ]} onChange={value => {setMetadata(value); clearResult();}}/>
+  async function start(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!source) return;
+    const form = new FormData(event.currentTarget);
+    if (backup) {
+      const dumpMode = source.provider === "mongo" ? "full" : mode;
+      const objects = dumpMode === "full" ? [] :
+        String(form.get("objects") ?? "").split(",").map(value => value.trim()).filter(Boolean);
+      await submit({kind, source: source.id, mode: dumpMode, selector, objects, dependencies: form.has("dependencies")});
+      return;
+    }
+    const file = form.get("policy");
+    if (!(file instanceof File) || !file.size || file.size > 65536) {
+      setError("Choose a JSON masking policy file of at most 64 KB.");
+      return;
+    }
+    let policy: unknown;
+    try { policy = JSON.parse(await file.text()); }
+    catch { setError("The masking policy must be valid JSON."); return; }
+    await submit({kind, source: source.id, target, scratch, policy});
+  }
+
+  function confirm(action: "cutover" | "rollback") {
+    if (!run) return;
+    setRunID(run.id);
+    setConfirmationText("");
+    setQuiesced(false);
+    setConfirmation(action);
+  }
+
+  return <div className="grid gap-5 xl:grid-cols-2">
+    {!inventory && !error && <p className="notice" role="status">Loading saved connections and runs…</p>}
+    {inventory && !connections.length && <Card className="xl:col-span-2">
+      <DashboardEmptyState title={backup ? "Connect a database to run backups" : "Add PostgreSQL connections to start a migration"}
+        description={backup ? "Save a connection and set up its encrypted backup destination." : "Save separate connections for the source, empty target, and isolated scratch database."}>
+        <a className={primaryButton} href="#connections">Open Connections</a>
+      </DashboardEmptyState>
+    </Card>}
+    {!!connections.length && <Card className="space-y-4">
+      <h2 className="text-lg font-semibold">{backup ? "New backup" : "New migration"}</h2>
+      <form className="dashboard-form grid gap-4" onSubmit={start}>
+        <div className="grid gap-1.5">
+          <label htmlFor="workflow-source">Source connection</label>
+          <Picker id="workflow-source" value={source?.id ?? ""} placeholder="Select a saved connection"
+            options={options} onChange={value => {onDatabaseChange(value); setTarget(""); setScratch("");}}/>
+        </div>
+        {backup && source && !source.storageReady &&
+          <p className="notice">Set up a destination for this connection in <a className="underline" href="#connections">Connections</a>.</p>}
+        {backup && source && source.provider !== "mongo" && <>
+          <div className="grid gap-1.5">
+            <label htmlFor="workflow-mode">Dump mode</label>
+            <Picker id="workflow-mode" value={mode} placeholder="Select a dump mode" options={backupModes} onChange={setMode}/>
           </div>
           {mode !== "full" && <>
             <div className="grid gap-1.5">
-              <label htmlFor="workflow-scope">Object type</label>
-              <Picker placeholder="Select an option" id="workflow-scope" value={scope} options={[
-                {value: "table", label: "Tables"}, {value: "schema", label: "Schemas"},
-              ]} onChange={value => {setScope(value); clearResult();}}/>
+              <label htmlFor="workflow-selector">Object type</label>
+              <Picker id="workflow-selector" value={selector} onChange={setSelector} placeholder="Select an object type"
+                options={[{value: "table", label: "Tables"}, {value: "schema", label: "Schemas"}]}/>
             </div>
-            <CommandInput name="objects" label={scope === "table" ? "Tables (comma-separated)" : "Schemas (comma-separated)"}
-              placeholder={scope === "table" ? "public.orders, public.customers" : "public, reporting"} required={mode === "selective"}/>
-            <label className="flex items-center gap-2"><input name="dependencies" type="checkbox"/>Include catalog dependencies for selected objects</label>
+            <label className="grid gap-1.5">{selector === "table" ? "Tables" : "Schemas"} (comma-separated)
+              <input className={field} name="objects" placeholder={selector === "table" ? "public.orders, public.customers" : "public, reporting"}
+                maxLength={4096} required={mode === "selective"}/>
+            </label>
+            <label className="flex items-center gap-2"><input name="dependencies" type="checkbox"/>Include catalog dependencies</label>
           </>}
         </>}
-        {workflow === "schedule" && <>
+        {!backup && <>
           <div className="grid gap-1.5">
-            <label htmlFor="workflow-schedule">Schedule type</label>
-            <Picker placeholder="Select an option" id="workflow-schedule" value={schedule} options={[
-              {value: "interval", label: "Interval"}, {value: "cron", label: "Cron"},
-            ]} onChange={value => {setSchedule(value); clearResult();}}/>
+            <label htmlFor="workflow-target">Target connection</label>
+            <Picker id="workflow-target" value={targetAvailable ? target : ""} onChange={value => {setTarget(value); if (scratch === value) setScratch("");}}
+              options={options.filter(item => item.value !== database)} placeholder="Select an existing, empty database"/>
           </div>
-          <CommandInput key={schedule} name="schedule" label={schedule === "interval" ? "Interval" : "Cron expression"}
-            placeholder={schedule === "interval" ? "24h" : "0 2 * * *"}/>
-          <p className="text-sm text-raft-muted">The worker uses its configured backup source and remote. Set DBRAFT_SCHEDULE_TIMEZONE on the host to choose a time zone for cron.</p>
+          <div className="grid gap-1.5">
+            <label htmlFor="workflow-scratch">Scratch connection</label>
+            <Picker id="workflow-scratch" value={scratchAvailable ? scratch : ""} onChange={setScratch}
+              options={options.filter(item => item.value !== database && item.value !== target)} placeholder="Select an isolated maintenance database"/>
+            <p className="text-sm text-raft-muted">Scratch temporarily holds unmasked data. Use an isolated server and a role with CREATEDB.</p>
+          </div>
+          <label className="grid gap-1.5">Masking policy
+            <input className={field} name="policy" type="file" accept=".json,application/json" required/>
+          </label>
         </>}
-        {workflow === "restore" && <>
-          <CommandInput name="backup" label="Backup ID" placeholder="postgres-20261217T010000Z-example"/>
-          <CommandInput name="identity" label="Age identity file path" placeholder="/secure/backup.agekey"/>
-        </>}
-        {workflow !== "schedule" && workflow !== "backup" &&
-          <CommandInput name="target" label="Target database name" placeholder="app_staging"/>}
-        {workflow === "restore" && <p className="text-sm text-raft-muted">Choose an existing, empty PostgreSQL database. DBRaft verifies the backup before restoring it.</p>}
-        {migrating && <>
-          <CommandInput name="policy" label="Masking policy file path" placeholder="/secure/masking.json"/>
-          <CommandInput name="checkpoint" label="Private checkpoint directory" placeholder="/secure/migrations/app-staging" required={workflow !== "migrate"}/>
-          {switching && <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" required/>
-            <span>Writers and connection pools on both databases are stopped. DBRaft checks the reconciled checkpoint and database drift before switching the libpq route.</span>
-          </label>}
-        </>}
-        <button className={primaryButton + " justify-self-start"} type="submit"><Terminal size={16} aria-hidden="true"/>Prepare command</button>
+        <button type="submit" className={primaryButton + " justify-self-start"}
+          disabled={busy || !source || (backup ? !source.storageReady : !targetAvailable || !scratchAvailable)}>
+          {backup ? <DatabaseBackup size={16} aria-hidden="true"/> : <ArrowRightLeft size={16} aria-hidden="true"/>}
+          {backup ? "Run backup" : "Start migration"}
+        </button>
       </form>
-      {error && <p className="notice notice-error" role="alert">{error}</p>}
-    </Card>
-    {command && <Card className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">Host command</h2>
-        <button className={secondaryButton} onClick={copyCommand}><Copy size={15} aria-hidden="true"/>Copy command</button>
-      </div>
-      <pre className="notice overflow-auto whitespace-pre-wrap break-words font-mono text-sm" aria-live="polite"><code>{command}</code></pre>
     </Card>}
+    {(run || !!connections.length) && <Card className="space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="text-lg font-semibold">Run status</h2>
+        <button className={secondaryButton} onClick={load}><RefreshCw size={15} aria-hidden="true"/>Refresh</button>
+      </div>
+      {!run && <DashboardEmptyState title={backup ? "No backup runs yet" : "No migration runs yet"}
+        description="Start a run to monitor its progress here."/>}
+      {run && <>
+        <div className="grid gap-1.5">
+          <label htmlFor="workflow-run">Recent runs</label>
+          <Picker id="workflow-run" value={run.id} onChange={setRunID} placeholder="Select a run"
+            options={runs.map(item => ({value: item.id, label: item.source.name + " · " + new Date(item.started).toLocaleString()}))}/>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="execution-status" data-status={run.state}>{run.state}</span>
+          <span className="text-sm">{run.source.name}{run.target && " → " + run.target.name}</span>
+        </div>
+        <ol className="workflow-stage-list" aria-label="Workflow stages">
+          {run.steps.map((step, index) => {
+            const current = run.steps.indexOf(run.stage);
+            const state = run.state === "succeeded" || index < current ? "succeeded" : index === current ? run.state : "pending";
+            return <li key={step} aria-current={index === current && run.state === "running" ? "step" : undefined}>
+              <span>{labels[step]}</span><span className="execution-status" data-status={state}>{state}</span>
+            </li>;
+          })}
+        </ol>
+        {run.message && <p className={run.state === "failed" ? "notice notice-error" : "notice"} role="status">{run.message}</p>}
+        {run.backupID && <div className="notice flex flex-wrap items-center justify-between gap-2">
+          <span className="break-all">Verified backup <code>{run.backupID}</code></span>
+          <a className={secondaryButton} href="#recovery" onClick={() => onDatabaseChange(run.source.id)}>Open Recovery</a>
+        </div>}
+        {run.canResume && <button className={secondaryButton} disabled={busy}
+          onClick={() => void submit({id: run.id, action: "resume"})}>Resume checkpoint</button>}
+        {run.reconciled && <>
+          <p className="notice">Target committed and reconciled. {run.active && "Active libpq route: " + run.active + "."}</p>
+          {run.serviceFile && <p className="break-all text-sm text-raft-muted">Set <code>PGSERVICEFILE</code> to <code>{run.serviceFile}</code> and <code>PGSERVICE=dbraft</code> on clients that can read the service file and its referenced files. Reconnect after switching.</p>}
+          <div className="flex flex-wrap gap-2">
+            {!run.active && <button className={secondaryButton} disabled={busy || run.state === "running"}
+              onClick={() => void submit({id: run.id, action: "initialize"})}>Initialize route</button>}
+            {run.active === "source" && <button className={primaryButton} disabled={busy || run.state === "running"}
+              onClick={() => confirm("cutover")}>Cut over to target</button>}
+            {run.active === "target" && <button className={dangerButton} disabled={busy || run.state === "running"}
+              onClick={() => confirm("rollback")}>Roll back to source</button>}
+          </div>
+        </>}
+      </>}
+    </Card>}
+    {error && <p className="notice notice-error xl:col-span-2" role="alert">{error}</p>}
+    <Modal open={!!confirmation} onOpenChange={open => {if (!open) setConfirmation(undefined);}}
+      title={confirmation === "cutover" ? "Cut over to target?" : "Roll back to source?"}
+      description={run ? `${run.source.name} → ${run.target?.name}. DBRaft checks reconciliation and drift before changing the libpq service file.` : "DBRaft checks reconciliation and drift before changing the libpq service file."}>
+      {confirmation && run && <form className="dashboard-form grid gap-4" onSubmit={event => {
+        event.preventDefault();
+        if (quiesced && confirmationText === confirmation.toUpperCase()) {
+          void submit({id: run.id, action: confirmation, confirmation: confirmationText});
+        }
+      }}>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={quiesced} onChange={event => setQuiesced(event.target.checked)}/>
+          <span>Writers and connection pools on both databases are stopped.</span>
+        </label>
+        <label className="grid gap-1.5">Type {confirmation.toUpperCase()} to confirm
+          <input className={field} value={confirmationText} autoComplete="off" onChange={event => setConfirmationText(event.target.value)}/>
+        </label>
+        {error && <p className="notice notice-error" role="alert">{error}</p>}
+        <button type="submit" className={dangerButton} disabled={busy || !quiesced || confirmationText !== confirmation.toUpperCase()}>
+          {confirmation === "cutover" ? "Confirm cutover" : "Confirm rollback"}
+        </button>
+      </form>}
+    </Modal>
   </div>;
 }

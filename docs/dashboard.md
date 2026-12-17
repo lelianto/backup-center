@@ -32,3 +32,13 @@ Set `DBRAFT_MANAGEMENT_STATE_DIR` to a private persistent directory. Create a de
 For a managed connection backed by Google Drive, **Open in Google Drive** appears in **Backup storage** and **Recovery** when the folder can be resolved. It opens the existing folder in a new tab and uses your Google account's existing access.
 
 The [management API](management.md) describes existing worker integrations.
+
+## Backup and migration runs
+
+**Backup** uses the selected saved connection and its existing encrypted destination. Select the dump scope for PostgreSQL, then monitor export, upload, and verification in Run status. A successful run shows the backup ID and links to Recovery. The Schedules page manages SendMQ. Configure the native cron or interval worker on the host.
+
+**Migration** uses separate saved PostgreSQL connections for the source, an existing empty target, and an isolated scratch maintenance database. The scratch role needs CREATEDB. Upload the JSON masking policy described in the [migration guide](postgresql-migration.md). The dashboard records the stages and can resume a saved checkpoint. Changing a saved connection blocks resume and routing for that run.
+
+After reconciliation, initialize the libpq service file on the source and configure clients to read that file. Cutover and rollback require confirmation that writers and pools are stopped on both databases. DBRaft checks the migration marker and drift before switching the route. Applications reconnect to pick up the active endpoint.
+
+Run the dashboard as one self-hosted server with the Plan 1–2 DBRaft binary and its database tools installed. Keep the management state directory on a persistent private volume. It contains run state, masking policies, checkpoints, and private libpq password and certificate files referenced by the service file. Interrupted preparation can leave an unmasked export or scratch database. Follow the scratch and checkpoint handling in the [migration guide](postgresql-migration.md).

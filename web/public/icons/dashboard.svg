@@ -14,7 +14,10 @@
     <rect x="2" y="3" width="20" height="5" rx="1"/>
     <path d="M4 8v10a2 2 0 0 0 2 2h3m11-12v10a2 2 0 0 1-2 2h-3m-3 1v-9m-3 3 3-3 3 3"/>
   </symbol>
-  <symbol id="workflows" viewBox="0 0 24 24">
+  <symbol id="backup" viewBox="0 0 24 24">
+    <ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3m8-10v5M4 12v6c0 1.7 3.6 3 8 3m1-4h8m-3-3 3 3-3 3"/>
+  </symbol>
+  <symbol id="migration" viewBox="0 0 24 24">
     <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
     <path d="M6.5 10v5.5a2 2 0 0 0 2 2H14m-4-11h5.5a2 2 0 0 1 2 2V14"/>
   </symbol>

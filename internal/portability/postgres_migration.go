@@ -17,6 +17,7 @@ import (
 
 	"github.com/lelianto/dbraft/internal/backup"
 	"github.com/lelianto/dbraft/internal/postgres"
+	"github.com/lelianto/dbraft/internal/workflow"
 )
 
 type PostgresMigration struct {
@@ -79,6 +80,7 @@ func MigratePostgres(ctx context.Context, plan PostgresMigration) (report Postgr
 }
 
 func prepareMigration(ctx context.Context, plan PostgresMigration, maskedPath, id string, routing *migrationRouteBaseline, report *PostgresMigrationReport) (_ Snapshot, resultErr error) {
+	workflow.Stage("export")
 	if err := checkMigrationVersions(ctx, plan); err != nil {
 		return Snapshot{}, err
 	}
@@ -89,11 +91,12 @@ func prepareMigration(ctx context.Context, plan PostgresMigration, maskedPath, i
 	temp := filepath.Dir(maskedPath)
 	sourcePath := filepath.Join(temp, "source.dump")
 	var err error
-	report.SourceSHA256, err = exportVerified(ctx, plan.Source, sourcePath)
+	report.SourceSHA256, err = exportVerified(ctx, plan.Source, sourcePath, "verify-source")
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("export and verify source: %w", err)
 	}
 
+	workflow.Stage("mask")
 	scratchName := "dbraft_migrate_" + id
 	identifier := postgres.QuoteIdentifier(scratchName)
 	if err := plan.Scratch.SQL(ctx, strings.NewReader("CREATE DATABASE "+identifier+
@@ -165,7 +168,7 @@ func prepareMigration(ctx context.Context, plan PostgresMigration, maskedPath, i
 	for _, table := range expected.Tables {
 		report.Rows += table.RowCount
 	}
-	report.MaskedSHA256, err = exportVerified(ctx, scratch, maskedPath)
+	report.MaskedSHA256, err = exportVerified(ctx, scratch, maskedPath, "")
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("export and verify masked archive: %w", err)
 	}
@@ -174,7 +177,9 @@ func prepareMigration(ctx context.Context, plan PostgresMigration, maskedPath, i
 
 func applyMigration(ctx context.Context, target postgres.Connection, maskedPath string, expected Snapshot,
 	mark func(*postgres.RestoreSession) error, report *PostgresMigrationReport) error {
+	workflow.Stage("restore")
 	if err := restoreFile(ctx, target, maskedPath, func(session *postgres.RestoreSession) error {
+		workflow.Stage("reconcile")
 		inventory, err := supportedInventory(session.Rows)
 		if err != nil {
 			return err
@@ -259,10 +264,13 @@ func migrationNonce() (string, error) {
 	return hex.EncodeToString(random[:]), err
 }
 
-func exportVerified(ctx context.Context, source postgres.Connection, path string) (string, error) {
+func exportVerified(ctx context.Context, source postgres.Connection, path, verificationStage string) (string, error) {
 	export, err := backup.Run(ctx, source, path)
 	if err != nil {
 		return "", err
+	}
+	if verificationStage != "" {
+		workflow.Stage(verificationStage)
 	}
 	if err := verifyMigrationArchive(ctx, path, export.SHA256, export.Bytes); err != nil {
 		return "", err

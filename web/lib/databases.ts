@@ -43,7 +43,8 @@ export function configuredDatabases(): Database[] {
   const config = dbraftEnv("DATABASES_FILE");
   if (!config) {
     const target = dbraftEnv("PUBLIC_URL");
-    if (managedEnabled() && !dbraftEnv("WORKER_TOKEN")) return [];
+    if (!dbraftEnv("WORKER_TOKEN") && !dbraftEnv("MANAGEMENT_TOKEN") &&
+        (managedEnabled() || !dbraftEnv("STATE_DIR"))) return [];
     return [{
       id: "default",
       name: dbraftEnv("PROJECT_NAME") || "Configured worker",

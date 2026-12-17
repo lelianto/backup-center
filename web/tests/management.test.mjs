@@ -206,6 +206,13 @@ if (['postgres', 'supabase', 'mongo', 'restore-archive'].includes(args[0])) {
   process.exit(0);
 }
 if (['verify', 'check-config'].includes(args[0])) process.exit(0);
+if (args[0] === 'backup') {
+  if (env.DBRAFT_WORKFLOW_PROGRESS !== '1' || !env.DBRAFT_REMOTE.startsWith('fixture-drive:') ||
+      env.PGDATABASE !== 'neondb' || !args.includes('public.fixture') || !args.includes('-include-dependencies')) process.exit(1);
+  process.stderr.write('DBRAFT_STAGE export\\nDBRAFT_STAGE upload\\nDBRAFT_STAGE verify\\n');
+  process.stdout.write(JSON.stringify({ID: 'postgres-fixture-backup'}));
+  process.exit(0);
+}
 if (env.DBRAFT_SUPERVISED !== '1' || !env.DBRAFT_REMOTE.startsWith('fixture-drive:') || !env.DBRAFT_REMOTE.includes('/managed-')) process.exit(1);
 const backups = new Set();
 const server = createServer((req, res) => {
@@ -295,7 +302,7 @@ if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 've
   }
 
   const inventory = "/api/manage?view=inventory";
-  for (const path of ["/", inventory, "/api/schedules", "/api/recovery", "/api/backup?id=trial"]) {
+  for (const path of ["/", inventory, "/api/schedules", "/api/recovery", "/api/workflows", "/api/backup?id=trial"]) {
     const response = await call(path, undefined, {noAuth: true});
     assert.equal(response.status, 401);
     await response.arrayBuffer();
@@ -308,7 +315,11 @@ if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 've
   assert.deepEqual(Buffer.from(await icon.arrayBuffer()).subarray(0, 4), Buffer.from([0, 0, 1, 0]));
   const listed = await expect(inventory, 200);
   assert.deepEqual(listed.connections.map(item => item.id), databaseNames);
-  assert.deepEqual(Object.keys(listed.connections[0]).sort(), ["configuration", "id", "name", "type"]);
+  assert.deepEqual(Object.keys(listed.connections[0]).sort(), ["configuration", "id", "managementReady", "name", "scheduleReady", "type"]);
+  assert.equal(listed.connections[0].managementReady, true);
+  assert.equal(listed.connections[0].scheduleReady, true);
+  assert.deepEqual(await expect("/api/workflows", 200), {connections: [], runs: []});
+  await expect("/api/workflows", 403, {kind: "backup", source: "alpha"}, {origin: "https://untrusted.invalid"});
   await expect("/api/manage?view=history", 400);
   await expect("/api/manage?view=history&database=..%2Fbeta", 404);
   await expect("/api/manage?view=history&database=alpha&page=0", 400);
@@ -518,6 +529,18 @@ if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 've
     await expect(storageURL, 400, {...destination, folder: "../unsafe"});
     const configured = (await expect(storageURL, 200, destination)).connection;
     assert.equal(configured.storage.destination, `fixture-drive:test-backups/${saved.id}`);
+    const workflow = {kind: "backup", source: saved.id, mode: "selective", selector: "table", objects: ["public.fixture"], dependencies: true};
+    await expect("/api/workflows", 400, {...workflow, objects: ["fixture"]});
+    const started = await expect("/api/workflows", 202, workflow);
+    let completed;
+    for (let i = 0; i < 40; i++) {
+      completed = (await expect("/api/workflows", 200)).runs.find(item => item.id === started.id);
+      if (completed?.state !== "running") break;
+      await delay(50);
+    }
+    assert.equal(completed?.state, "succeeded");
+    assert.equal(completed.backupID, "postgres-fixture-backup");
+    assert.deepEqual(completed.steps, ["prepare", "export", "upload", "verify"]);
     const folderURL = "/api/connections/storage/folder?database=" + saved.id;
     assert.equal((await call(folderURL, undefined, {noAuth: true})).status, 401);
     assert.deepEqual(await expect(folderURL, 200), {url: "https://drive.google.com/drive/folders/fixture-drive-folder-id"});
@@ -552,6 +575,7 @@ if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 've
     assert.notEqual(copy.id, saved.id);
     assert.equal(copy.host, saved.host);
     assert.equal(copy.storage, undefined);
+    assert.equal((await expect(inventory, 200)).connections.find(item => item.id === copy.id).managementReady, false);
     assert.equal((await expect("/api/manage?view=storage&database=" + copy.id, 200)).configured, false);
     const operations = "/api/connections/operations?database=" + saved.id;
     await expect(operations, 200, {action: "check"});

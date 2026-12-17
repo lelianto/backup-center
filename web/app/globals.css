@@ -169,6 +169,9 @@ b, strong { font-weight: 600; }
 .execution-status[data-status="succeeded"] { background: var(--raft-tint); color: var(--raft-accent); }
 .execution-status[data-status="running"] { background: var(--raft-warning-bg); color: var(--raft-warning); }
 .execution-status[data-status="failed"] { background: var(--raft-danger-bg); color: var(--raft-danger); }
+.workflow-stage-list { margin: 0; padding: 0; list-style: none; }
+.workflow-stage-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--raft-line); font-size: .875rem; }
+.workflow-stage-list [aria-current="step"] { color: var(--raft-accent); }
 .history-footer { min-height: 50px; border-top: 1px solid var(--raft-line); color: var(--raft-muted); font-size: .75rem; }
 .alert-empty { display: flex; align-items: flex-start; gap: 10px; border-radius: 8px; padding: 13px 12px; background: var(--raft-subtle); font-size: .8125rem; }
 .alert-empty svg { flex: none; color: var(--raft-accent); }

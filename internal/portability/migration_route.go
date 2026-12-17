@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/lelianto/dbraft/internal/postgres"
+	"github.com/lelianto/dbraft/internal/workflow"
 )
 
 const migrationServiceFile = "pg_service.conf"
@@ -33,6 +34,7 @@ type MigrationRouteReport struct {
 // MigrationRoute manages a dedicated libpq service file inside the checkpoint
 // directory. Clients must be disconnected during switching and then reconnect.
 func MigrationRoute(ctx context.Context, plan PostgresMigration, action string) (MigrationRouteReport, error) {
+	workflow.Stage("check-route")
 	dir := plan.CheckpointDir
 	if dir == "" {
 		return MigrationRouteReport{}, errors.New("migration routing requires a checkpoint directory")
@@ -78,6 +80,7 @@ func MigrationRoute(ctx context.Context, plan PostgresMigration, action string) 
 	}
 	current, err := readServiceFile(path)
 	if errors.Is(err, os.ErrNotExist) && action == "initialize" {
+		workflow.Stage("switch-route")
 		if err := writePrivateAtomic(dir, migrationServiceFile, source, true); err != nil {
 			return report, err
 		}
@@ -121,6 +124,7 @@ func MigrationRoute(ctx context.Context, plan PostgresMigration, action string) 
 	if err := ctx.Err(); err != nil {
 		return report, err
 	}
+	workflow.Stage("switch-route")
 	if err := writePrivateAtomic(dir, migrationServiceFile, desired, false); err != nil {
 		return report, fmt.Errorf("could not confirm service file switch: %w", err)
 	}
