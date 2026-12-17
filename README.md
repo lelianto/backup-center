@@ -45,7 +45,7 @@ Recover each archive with a compatible database engine. Moving data between Mong
 | Plan 1 — Backup and recovery | PostgreSQL selective export with dependency checks, encrypted backup to a local rclone remote, restore into an empty PostgreSQL database, and cron and interval backups restored from that remote. The drills also cover Supabase and Neon metadata via mock HTTP APIs and MongoDB metadata plus native restore using a local MongoDB instance. |
 | Plan 2 — PostgreSQL migration | Export and verification, masking in scratch databases, transactional restore and reconciliation, resume after interruption, and libpq service-file cutover and rollback. Regression cases cover cascade and trigger side effects during masking and changed view definitions before rollback. |
 
-See the [validation report](docs/validation-plan-1-2.md) for commands, versions, assertions, and coverage limits. See the [PostgreSQL migration guide](docs/postgresql-migration.md) for target and cutover requirements.
+Live Neon PostgreSQL was also tested with synthetic data for selective backup, restore, checkpoint resume, and libpq cutover and rollback. See the [validation report](docs/validation-plan-1-2.md) for commands, versions, assertions, and coverage limits. See the [PostgreSQL migration guide](docs/postgresql-migration.md) for target and cutover requirements.
 
 
 ## Run the dashboard locally

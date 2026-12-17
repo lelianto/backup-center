@@ -31,3 +31,14 @@ Coverage uses synthetic fixtures. Hosted API behavior was exercised with mocks. 
 A Chrome session against the Ubuntu WSL dashboard used three saved synthetic PostgreSQL connections and a local rclone remote. The session verified that a connection without backup storage shows the setup empty state, submitted a selective backup, and observed its verified backup ID and stage states. The backup restored two fixture rows into a separate empty database.
 
 The Migration page submitted the masking policy, showed all six stages complete, and displayed the committed reconciliation result. The API rejected a cutover request without confirmation. Chrome then confirmed cutover and rollback and observed their respective target and source route states. A PostgreSQL query checked that the two target emails were masked. The dashboard's authenticated API suite also exercises the saved-connection backup path and its stage response.
+
+## Live Neon PostgreSQL
+
+On 2026-12-17, DBRaft ran against a dedicated Neon PostgreSQL 17 test project from Ubuntu WSL. Four fresh Neon databases provided the synthetic source, restore target, migration target, and scratch maintenance connection. DBRaft saved all four through Connections, authenticated over verified TLS, and used an encrypted local rclone remote.
+
+- Selective backup of the fixture schema passed signed manifest verification. Restore recovered two rows and their view. Retrying the restore into the populated target was rejected.
+- Migration exported and masked the fixture, then stopped at the target emptiness check. Catalog inspection showed that the new Neon database contained only the provider's default table and sequence privileges in the public schema. After the target check accepted those protected Neon defaults, the same checkpoint resumed and committed a reconciled migration. PostgreSQL queries confirmed two masked target rows and the original synthetic source values.
+- Cutover required an explicit confirmation. New libpq sessions connected to the migration target after cutover and to the source after rollback.
+- The local PostgreSQL drill checks that a user-defined default grant still blocks restore.
+
+This run covered Neon's PostgreSQL endpoints. Neon management API metadata coverage still uses mocks, as does Supabase API metadata coverage.

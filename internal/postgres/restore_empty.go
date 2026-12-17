@@ -23,7 +23,23 @@ SELECT NOT (
               AND nspname !~ '^pg_(toast_)?temp_[0-9]+$')
     OR EXISTS (SELECT FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_namespace n
                  ON d.refclassid = 'pg_catalog.pg_namespace'::pg_catalog.regclass AND d.refobjid = n.oid
-               WHERE n.nspname = 'public')
+               LEFT JOIN pg_catalog.pg_default_acl acl
+                 ON d.classid = 'pg_catalog.pg_default_acl'::pg_catalog.regclass AND acl.oid = d.objid
+               LEFT JOIN pg_catalog.pg_roles owner ON owner.oid = acl.defaclrole
+               WHERE n.nspname = 'public'
+                 AND NOT COALESCE((
+                   -- Neon provisions public defaults for its protected service role.
+                   pg_catalog.current_setting('neon.tenant_id', true) <> ''
+                   AND acl.defaclnamespace = n.oid
+                   AND acl.defaclobjtype IN ('r', 'S')
+                   AND owner.rolname = 'cloud_admin' AND owner.rolsuper
+                   AND NOT pg_catalog.pg_has_role(current_user, owner.oid, 'MEMBER')
+                   AND pg_catalog.cardinality(acl.defaclacl) > 0
+                   AND NOT EXISTS (SELECT FROM pg_catalog.aclexplode(acl.defaclacl) item
+                     LEFT JOIN pg_catalog.pg_roles grantee ON grantee.oid = item.grantee
+                     WHERE grantee.rolname IS DISTINCT FROM 'neon_superuser'
+                       OR item.grantor <> owner.oid OR NOT item.is_grantable)
+                 ), false))
     OR EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname <> 'plpgsql')
     OR EXISTS (SELECT FROM pg_catalog.pg_largeobject_metadata)
     OR EXISTS (SELECT FROM pg_catalog.pg_event_trigger)

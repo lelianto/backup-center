@@ -540,6 +540,7 @@ CREATE ROLE restore_operator LOGIN;
 CREATE DATABASE restore_direct_by_id OWNER restore_operator;
 CREATE DATABASE restore_direct_by_manifest;
 CREATE DATABASE restore_direct_occupied;
+CREATE DATABASE restore_direct_default_acl;
 CREATE DATABASE restore_direct_rollback;
 CREATE DATABASE restore_direct_race;
 ALTER DATABASE restore_direct_race SET default_transaction_isolation = 'repeatable read';
@@ -562,6 +563,15 @@ SQL
   grep -F 'target is not empty' "$fixture/occupied.log" >/dev/null
   [[ "$(psql -XAt -d restore_direct_occupied -c 'SELECT value FROM sentinel')" == 'keep me' ]]
   [[ "$(psql -XAt -d restore_direct_occupied -c "SELECT to_regclass('public.drill_rows') IS NULL")" == t ]]
+  psql -Xq -v ON_ERROR_STOP=1 -d restore_direct_default_acl \
+    -c 'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC'
+  if "$fixture/dbraft" restore -id "$fresh" -identity "$fixture/identity" \
+      -target-db restore_direct_default_acl >"$fixture/default-acl.log" 2>&1; then
+    printf 'Direct restore accepted a target with user-defined default privileges\n' >&2
+    exit 1
+  fi
+  grep -F 'target is not empty' "$fixture/default-acl.log" >/dev/null
+  [[ "$(psql -XAt -d restore_direct_default_acl -c "SELECT to_regclass('public.drill_rows') IS NULL")" == t ]]
 
   # Both restores use the same target. Only the first may observe it empty.
   direct_race() {
