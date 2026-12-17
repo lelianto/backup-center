@@ -13,7 +13,7 @@ import {Card} from "../components/ui/card";
 import {Modal, Picker} from "../components/ui/controls";
 import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
-type DatabaseOption = {id: string; name: string; type: string; managementReady?: boolean; scheduleReady?: boolean};
+type DatabaseOption = {id: string; name: string; type: string; executionReady?: boolean; managementReady?: boolean; scheduleReady?: boolean};
 
 const views = {
   overview: {label: "Overview", title: "Backup overview", description: "Review backup activity, storage usage, and worker alerts."},
@@ -180,6 +180,7 @@ export default function Page() {
   const currentView = views[view];
   const workflow = view === "backup" || view === "migration";
   const selected = connections.find(item => item.id === database);
+  const canRunBackup = view === "overview" && database && selected?.executionReady !== false;
   const setup = view === "schedules" && selected?.scheduleReady === false ? "Scheduling" :
     (view === "overview" || view === "retention" || view === "recovery") && selected?.managementReady === false ? "Backup worker" : "";
   const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
@@ -227,7 +228,7 @@ export default function Page() {
             <h1>{currentView.title}</h1>
             <p>{currentView.description}</p>
           </div>
-          {view === "overview" && database && !setup && <button ref={backupButton} className={primaryButton} onClick={() => setBackupOpen(true)}>
+          {canRunBackup && <button ref={backupButton} className={primaryButton} onClick={() => setBackupOpen(true)}>
             <Plus size={17} aria-hidden="true"/>Run backup
           </button>}
         </header>
@@ -248,11 +249,11 @@ export default function Page() {
           {view === "schedules" && <Schedules database={database}/>}
           {view === "recovery" && <Recovery database={database}/>}
           {view === "retention" && <Management database={database} view="retention" historyVersion={0}/>}
-          <BackupExecution database={database} open={backupOpen} onOpenChange={open => {
-            setBackupOpen(open);
-            if (!open) requestAnimationFrame(() => backupButton.current?.focus());
-          }} onRun={() => setHistoryVersion(version => version + 1)}/>
         </div>}
+        {canRunBackup && <BackupExecution key={database} database={database} open={backupOpen} onOpenChange={open => {
+          setBackupOpen(open);
+          if (!open) requestAnimationFrame(() => backupButton.current?.focus());
+        }} onRun={() => setHistoryVersion(version => version + 1)}/>}
       </main>
     </div>
     <Toaster position="bottom-right" theme={theme} closeButton toastOptions={{className: "dashboard-toast"}}/>

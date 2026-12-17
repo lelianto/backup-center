@@ -315,7 +315,8 @@ if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 've
   assert.deepEqual(Buffer.from(await icon.arrayBuffer()).subarray(0, 4), Buffer.from([0, 0, 1, 0]));
   const listed = await expect(inventory, 200);
   assert.deepEqual(listed.connections.map(item => item.id), databaseNames);
-  assert.deepEqual(Object.keys(listed.connections[0]).sort(), ["configuration", "id", "managementReady", "name", "scheduleReady", "type"]);
+  assert.deepEqual(Object.keys(listed.connections[0]).sort(), ["configuration", "executionReady", "id", "managementReady", "name", "scheduleReady", "type"]);
+  assert.equal(listed.connections[0].executionReady, true);
   assert.equal(listed.connections[0].managementReady, true);
   assert.equal(listed.connections[0].scheduleReady, true);
   assert.deepEqual(await expect("/api/workflows", 200), {connections: [], runs: []});

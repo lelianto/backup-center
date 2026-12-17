@@ -14,6 +14,7 @@ export async function GET(req: NextRequest) {
     const view = query.get("view");
     if (view === "inventory") {
       const connections = databases().map(db => ({id: db.id, name: db.name, type: db.type, configuration: "server-managed",
+        executionReady: Boolean(db.workerToken && (!db.managed || db.managed.storage)),
         managementReady: Boolean(db.managementToken && (!db.managed || db.managed.storage)),
         scheduleReady: Boolean(db.sendmqKey && db.target && db.managementToken && (!db.managed || db.managed.storage))}));
       return json({connections});
