@@ -6,8 +6,10 @@ DBRaft uses command flags and environment variables. Store credentials in privat
 | --- | --- |
 | [PostgreSQL or Supabase](postgresql.md) | `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSFILE`, `PGSSLROOTCERT` |
 | [MongoDB](mongodb.md) | `DBRAFT_MONGO_CONFIG` points to a private MongoDB Database Tools YAML file |
-| [Encrypted remote backups](remote.md) | `DBRAFT_REMOTE`, `DBRAFT_AGE_RECIPIENT`, `DBRAFT_MANIFEST_KEY_FILE`, and rclone's configuration |
-| [Worker](worker.md) | `DBRAFT_SOURCE`, `DBRAFT_STATE_DIR`, `DBRAFT_WORKER_TOKEN`, optional `DBRAFT_MANAGEMENT_TOKEN` and `DBRAFT_LISTEN_ADDR` |
+| [SQLite](sqlite.md) | `DBRAFT_SQLITE_PATH` points to the SQLite database file |
+| [MySQL and MariaDB](mysql.md) | `DBRAFT_MYSQL_CONFIG` points to a private client option file and `DBRAFT_MYSQL_DATABASE` names the database |
+| [Encrypted remote backups](remote.md) | `DBRAFT_REMOTE`, `DBRAFT_AGE_RECIPIENT`, `DBRAFT_MANIFEST_KEY_FILE` or `DBRAFT_MANIFEST_KEYRING_FILE`, and rclone's configuration. See [key rotation](key-rotation.md). |
+| [Worker](worker.md) | `DBRAFT_SOURCE` (`postgres`, `supabase`, `mongo`, `sqlite`, `mysql`, or `mariadb`), `DBRAFT_STATE_DIR`, `DBRAFT_WORKER_TOKEN`, optional `DBRAFT_MANAGEMENT_TOKEN` and `DBRAFT_LISTEN_ADDR` |
 | [Dashboard](dashboard.md) | `DBRAFT_DASHBOARD_PASSWORD`, `DBRAFT_DASHBOARD_ORIGIN`, and the [database registry settings](isolation.md) |
 
 ## Existing deployments

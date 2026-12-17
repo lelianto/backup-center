@@ -23,14 +23,15 @@ type Manifest struct {
 	Bytes      int64
 	SHA256     string
 	VerifiedAt time.Time
+	KeyID      string `json:",omitempty"`
 }
 
 func Verify(ctx context.Context, m Manifest) error {
-	keys, e := manifestKey()
+	keys, e := loadManifestKeys()
 	if e != nil {
 		return e
 	}
-	if e = AuthenticateManifest(m, keys); e != nil {
+	if e = keys.authenticate(m); e != nil {
 		return e
 	}
 	return verifyBytes(ctx, m)
@@ -40,7 +41,14 @@ func validArchiveManifest(m Manifest) bool {
 		!remotePattern.MatchString(strings.TrimSuffix(m.Path, ".age")) || m.Bytes <= 0 || len(m.SHA256) != 64 {
 		return false
 	}
-	return m.Version == 1
+	switch m.Version {
+	case 1:
+		return m.KeyID == ""
+	case 2:
+		return manifestKeyIDPattern.MatchString(m.KeyID)
+	default:
+		return false
+	}
 }
 
 func verifyBytes(ctx context.Context, m Manifest) error {

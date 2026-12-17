@@ -43,7 +43,7 @@ For the Supabase Session pooler, use the project connection string on port 5432 
 
 Choose a source provider in **Backup** or **Migration** to filter the source picker and run history. Migration can still use a compatible PostgreSQL connection from another provider as its target or scratch.
 
-**Backup** uses the selected saved connection and its existing encrypted destination. Select the dump scope for PostgreSQL, then monitor export, upload, and verification in Run status. A successful run shows the backup ID and links to Recovery. The Schedules page manages SendMQ. Configure the native cron or interval worker on the host.
+**Backup** uses the selected saved connection and its existing encrypted destination. Select the dump scope for PostgreSQL, then monitor export, upload, and verification in Run status. A successful run shows the backup ID and links to Recovery. Open **Schedules** for native worker schedules and SendMQ delivery settings.
 
 **Migration** uses separate saved PostgreSQL connections for the source, an existing empty target, and an isolated scratch maintenance database. The scratch role needs CREATEDB. Upload the JSON masking policy described in the [migration guide](postgresql-migration.md). The dashboard records the stages and can resume a saved checkpoint. Changing a saved connection blocks resume and routing for that run.
 

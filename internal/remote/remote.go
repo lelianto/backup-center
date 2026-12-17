@@ -80,7 +80,7 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 	if err != nil {
 		return backup.Result{}, err
 	}
-	keys, err := manifestKey()
+	keys, err := loadManifestKeys()
 	if err != nil {
 		return backup.Result{}, err
 	}
@@ -107,13 +107,13 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 	}
 	result.Path = target
 	m := Manifest{Path: target, Bytes: result.Bytes, SHA256: result.SHA256}
-	m.Version = 1
+	keys.prepare(&m)
 	workflow.Stage("verify")
 	if err := verifyBytes(ctx, m); err != nil {
 		return backup.Result{}, err
 	}
 	m.VerifiedAt = time.Now().UTC()
-	if err := SignManifest(&m, keys); err != nil {
+	if err := keys.sign(&m); err != nil {
 		return backup.Result{}, err
 	}
 	data, err := json.Marshal(m)

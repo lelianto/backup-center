@@ -9,9 +9,11 @@ import (
 	"github.com/lelianto/dbraft/internal/backup"
 	"github.com/lelianto/dbraft/internal/config"
 	"github.com/lelianto/dbraft/internal/mongo"
+	"github.com/lelianto/dbraft/internal/mysql"
 	"github.com/lelianto/dbraft/internal/postgres"
 	"github.com/lelianto/dbraft/internal/remote"
 	"github.com/lelianto/dbraft/internal/scheduler"
+	"github.com/lelianto/dbraft/internal/sqlite"
 	"github.com/lelianto/dbraft/internal/worker"
 	"io"
 	"net"
@@ -88,6 +90,9 @@ func run() error {
 	}
 	if mode == "migrate-route" || mode == "migrate-cutover" || mode == "migrate-rollback" {
 		return runMigrationRoute(mode, os.Args[2:])
+	}
+	if isRoadmapCommand(mode) {
+		return runRoadmapCommand(mode, os.Args[2:], os.Stdout)
 	}
 	if strings.HasPrefix(mode, "remote-") && validSource(strings.TrimPrefix(mode, "remote-")) {
 		return runRemote(mode)
@@ -248,7 +253,7 @@ func recoverArchive(ctx context.Context, id, manifest, identity, output string) 
 func serve() error {
 	source := config.Env("SOURCE")
 	if !validSource(source) {
-		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, or mongo")
+		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	}
 	schedule, err := scheduler.Parse(config.Env("SCHEDULE_CRON"), config.Env("SCHEDULE_INTERVAL"), config.Env("SCHEDULE_TIMEZONE"))
 	if err != nil {
@@ -348,7 +353,7 @@ func serve() error {
 
 func validSource(source string) bool {
 	switch source {
-	case "postgres", "supabase", "mongo":
+	case "postgres", "supabase", "mongo", "sqlite", "mysql", "mariadb":
 		return true
 	}
 	return false
@@ -359,6 +364,10 @@ func databaseSource(mode string) backup.Source {
 	switch source {
 	case "mongo":
 		return mongo.Source{}
+	case "sqlite":
+		return sqlite.Source{}
+	case "mysql", "mariadb":
+		return mysql.Source{MariaDB: source == "mariadb"}
 	}
 	return postgres.Source{Supabase: source == "supabase"}
 }

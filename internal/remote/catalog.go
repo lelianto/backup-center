@@ -137,7 +137,7 @@ func (c Catalog) authenticatedManifest(ctx context.Context, id string) (Manifest
 	if !backupID.MatchString(id) || !remotePattern.MatchString(c.Destination) {
 		return Manifest{}, ErrUnverified
 	}
-	keys, err := manifestKey()
+	keys, err := loadManifestKeys()
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -161,7 +161,7 @@ func (c Catalog) authenticatedManifest(ctx context.Context, id string) (Manifest
 	}
 	var m Manifest
 	if json.Unmarshal(raw, &m) != nil || m.Path != target || !validArchiveManifest(m) || m.VerifiedAt.IsZero() ||
-		m.VerifiedAt.After(time.Now()) || AuthenticateManifest(m, keys) != nil {
+		m.VerifiedAt.After(time.Now()) || keys.authenticate(m) != nil {
 		return Manifest{}, ErrUnverified
 	}
 	return m, nil

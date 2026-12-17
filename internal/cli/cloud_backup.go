@@ -17,6 +17,7 @@ import (
 
 	"github.com/lelianto/dbraft/internal/backup"
 	"github.com/lelianto/dbraft/internal/config"
+	"github.com/lelianto/dbraft/internal/mysql"
 	"github.com/lelianto/dbraft/internal/remote"
 )
 
@@ -24,11 +25,12 @@ const usage = `DBRaft — Back up on your terms.
 
 Usage: dbraft <command> [flags]
 
-  postgres, supabase, mongo
+  postgres, supabase, mongo, sqlite, mysql, mariadb
                     Export a database to a local file
   import            Copy an existing export to a new local file
   backup            Export, encrypt, upload, and verify a database backup
   check-config      Check the tools and settings for encrypted backups
+  check-schedule    Validate a cron expression or backup interval
   verify            Verify a remote archive using its signed manifest
   restore-archive   Recover a local database dump from an encrypted backup
   restore           Restore an encrypted PostgreSQL backup into an empty database
@@ -37,8 +39,15 @@ Usage: dbraft <command> [flags]
   migrate-cutover   Switch the migration service file to the reconciled target
   migrate-rollback  Switch the migration service file back to the source
   serve             Run the backup worker
-  remote-postgres, remote-supabase, remote-mongo
+  remote-postgres, remote-supabase, remote-mongo,
+  remote-sqlite, remote-mysql, remote-mariadb
                     Run an encrypted backup with an explicit name
+  adapters          List registered universal data resilience adapters
+  scope             Print the P0/P1/P2 database object coverage matrix
+  migrate-check     Run a dry-run cross-provider migration compatibility check
+  iac               Render Terraform, Kubernetes CRD, or GitHub Actions policy
+  odrs-spec         Print Open Data Resilience Standard (odrs/v1) metadata
+  mcp-check         Verify scoped MCP JSON-RPC tool discovery
   version           Print the DBRaft version
 
 Run dbraft <command> -h for options on export and recovery commands.
@@ -46,7 +55,7 @@ Run dbraft <command> -h for options on export and recovery commands.
 
 func runBackup(args []string) error {
 	flags := flag.NewFlagSet("backup", flag.ContinueOnError)
-	source := flags.String("source", "", "database engine: postgres, supabase, or mongo")
+	source := flags.String("source", "", "database engine: postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	timeout := flags.Duration("timeout", 30*time.Minute, "deadline for export, upload, and verification")
 	metadata := flags.String("metadata", "", "include provider inventory in an encrypted ZIP: supabase, neon, or mongodb")
 	dumpOptions := registerDumpFlags(flags, true)
@@ -58,7 +67,7 @@ func runBackup(args []string) error {
 	}
 
 	if !validSource(*source) {
-		return errors.New("-source must be postgres, supabase, or mongo")
+		return errors.New("-source must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	}
 	src, err := databaseSourceWithDump(*source, *dumpOptions)
 	if err != nil {
@@ -103,7 +112,7 @@ func runBackup(args []string) error {
 
 func runCheckConfig(args []string) error {
 	flags := flag.NewFlagSet("check-config", flag.ContinueOnError)
-	source := flags.String("source", "", "database engine: postgres, supabase, or mongo")
+	source := flags.String("source", "", "database engine: postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	timeout := flags.Duration("timeout", 10*time.Second, "deadline for configuration checks")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -132,8 +141,14 @@ func checkBackupTools(source string) error {
 		tools = []string{"pg_dump"}
 	case "mongo":
 		tools = []string{"mongodump"}
+	case "sqlite":
+		tools = []string{"sqlite3"}
+	case "mysql", "mariadb":
+		if _, err := mysql.FindDumpTool(source == "mariadb"); err != nil {
+			return fmt.Errorf("backup requires mysqldump or mariadb-dump on PATH: %w", err)
+		}
 	default:
-		return errors.New("-source must be postgres, supabase, or mongo")
+		return errors.New("-source must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	}
 	for _, tool := range append(tools, "age", "rclone") {
 		if _, err := exec.LookPath(tool); err != nil {

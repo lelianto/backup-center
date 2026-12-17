@@ -1,0 +1,24 @@
+[Unit]
+Description=DBRaft backup worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dbraft
+Group=dbraft
+EnvironmentFile=/etc/dbraft/worker.env
+ExecStart=/usr/local/bin/dbraft serve
+Restart=on-failure
+RestartSec=5
+StateDirectory=dbraft
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/dbraft
+
+[Install]
+WantedBy=multi-user.target

@@ -11,7 +11,22 @@ restore_dir="$(mktemp -d)"
   -identity /secure/identity.txt -output "$restore_dir/recovered.dump"
 ```
 
-DBRaft authenticates the remote manifest and checks the downloaded ciphertext before publishing the decrypted file. IDs accept up to 100 letters, digits, underscores, or hyphens. To recover with a trusted manifest from the dashboard or an independent copy, pass `-manifest /path/to/manifest.json` in place of `-id`.
+DBRaft authenticates the remote manifest and checks the downloaded ciphertext before publishing the decrypted file. IDs accept up to 100 letters, digits, underscores, or hyphens. To recover with a trusted manifest from the dashboard or an independent copy, pass `-manifest /path/to/manifest.json` in place of `-id`. For manifests signed with a key ID, configure the same [manifest keyring](key-rotation.md) on the recovery host; retired keys must stay available while older backups are inside the retention window.
+
+## Direct PostgreSQL restore
+
+Create an empty target database and give the restore account permission to create the restored objects. Configure `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSFILE`, and `PGSSLROOTCERT` for a single TCP server. Specify the target database explicitly. DBRaft verifies TLS and uses the same PostgreSQL session and transaction for the empty-target check and restore.
+
+```sh
+./dbraft restore -id 'REPLACE_WITH_BACKUP_ID' \
+  -identity /secure/identity.txt -target-db restore_target
+```
+
+Use `-manifest /secure/manifest.json` in place of `-id` for a trusted local manifest. Only restore archives made by sources you trust, since PostgreSQL archives can run code with the restore account's privileges. Keep application writers disconnected from the target. An advisory lock serializes DBRaft restores to the same database. DBRaft rejects existing user schemas or objects, retains ownership with the restore account, and skips restoring source ACLs. A restore error before commit rolls back the transaction.
+
+The command needs compatible `pg_restore` and `psql` tools and private temporary disk space for the decrypted archive. It accepts PostgreSQL custom dumps, including those wrapped with provider inventory. Use `restore-archive` for other engines or when the target must be prepared in advance, such as for a data-only restore.
+
+## Manual restore
 
 Keep the decrypted dump in a private local directory. For PostgreSQL or Supabase, use compatible tools and connect only to an isolated disposable database. Set `PGHOST`, `PGPORT`, `PGUSER`, and `PGDATABASE` for that target before restoring.
 
@@ -21,6 +36,8 @@ pg_restore --exit-on-error --no-owner --no-privileges --dbname="$PGDATABASE" "$r
 ```
 
 Check representative rows and application queries in the restored database. For MongoDB, follow the [MongoDB recovery notes](mongodb.md).
+
+For SQLite, recover the archive to a new `.sqlite` file, check `PRAGMA integrity_check`, and restore with `sqlite3 target.sqlite ".restore recovered.sqlite"` into a new target file. Stop writers on the target and never overwrite a live database file. For MySQL or MariaDB, recover the archive to a new `.sql` file and load it with `mysql --defaults-file=/secure/target.cnf --database=target_db < recovered.sql` into an empty disposable database. [SQLite](sqlite.md) · [MySQL and MariaDB](mysql.md)
 
 The retention preview discovers archives and manifests in the selected database's folder. It rechecks each signed manifest and its remote bytes. It keeps every unverified archive, the configured minimum of verified backups, and every verified backup within the configured age limit. It uses the signed verification timestamp as the age reference. The preview reports candidate IDs. An administrator can explicitly select and confirm deletion from the dashboard. The worker recalculates the saved policy, rejects a batch that includes any ineligible ID, and stops on the first remote failure. If removing an archive and its sidecar is interrupted, an unverified remainder may need operator reconciliation. [Dashboard](dashboard.md)
 

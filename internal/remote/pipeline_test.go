@@ -39,6 +39,7 @@ func TestPipeline(t *testing.T) {
 	if e := os.WriteFile(key, []byte(strings.Repeat("k", 32)), 0600); e != nil {
 		t.Fatal(e)
 	}
+	t.Setenv("DBRAFT_MANIFEST_KEYRING_FILE", "")
 	t.Setenv("DBRAFT_MANIFEST_KEY_FILE", key)
 	identity := filepath.Join(dir, "identity")
 	if e := exec.Command("age-keygen", "-o", identity).Run(); e != nil {
@@ -224,5 +225,89 @@ func TestPipeline(t *testing.T) {
 	}
 	if _, err := os.Stat(failedRestore); !os.IsNotExist(err) {
 		t.Fatalf("failed restore published a dump: %v", err)
+	}
+}
+
+func TestPipelineKeyringRotation(t *testing.T) {
+	for _, bin := range []string{"age", "age-keygen", "rclone"} {
+		if _, e := exec.LookPath(bin); e != nil {
+			t.Skip("missing " + bin)
+		}
+	}
+	dir := t.TempDir()
+	key1 := filepath.Join(dir, "k1.key")
+	key2 := filepath.Join(dir, "k2.key")
+	if err := os.WriteFile(key1, []byte(strings.Repeat("1", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key2, []byte(strings.Repeat("2", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ring := filepath.Join(dir, "keyring.json")
+	writeRing := func(active string) {
+		data, err := json.Marshal(map[string]any{
+			"active": active,
+			"keys":   map[string]string{"k1": "k1.key", "k2": "k2.key"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ring, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	identity := filepath.Join(dir, "identity")
+	if err := exec.Command("age-keygen", "-o", identity).Run(); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := exec.Command("age-keygen", "-y", identity).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipient := strings.TrimSpace(string(pub))
+	t.Setenv("RCLONE_CONFIG_FIXTURE_TYPE", "local")
+	t.Setenv("RCLONE_CONFIG", filepath.Join(dir, "rclone.conf"))
+	t.Setenv("DBRAFT_MANIFEST_KEY_FILE", "")
+	t.Setenv("DBRAFT_MANIFEST_KEYRING_FILE", ring)
+	dest := "fixture:" + dir
+	ctx := context.Background()
+
+	writeRing("k1")
+	if _, err := Run(ctx, fixture{}, recipient, dest, "before-rotation.age"); err != nil {
+		t.Fatal(err)
+	}
+	m1, err := LoadManifest(filepath.Join(dir, "before-rotation.age.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m1.Version != 2 || m1.KeyID != "k1" {
+		t.Fatalf("unexpected pre-rotation manifest: %+v", m1)
+	}
+
+	writeRing("k2")
+	if _, err := Run(ctx, fixture{}, recipient, dest, "after-rotation.age"); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := LoadManifest(filepath.Join(dir, "after-rotation.age.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m2.Version != 2 || m2.KeyID != "k2" {
+		t.Fatalf("unexpected post-rotation manifest: %+v", m2)
+	}
+
+	catalog := Catalog{Destination: dest}
+	for _, id := range []string{"before-rotation", "after-rotation"} {
+		if _, err := catalog.Verify(ctx, id); err != nil {
+			t.Fatalf("verify %s after rotation failed: %v", id, err)
+		}
+		out := filepath.Join(dir, "restored-"+id)
+		if _, err := catalog.Restore(ctx, id, identity, out); err != nil {
+			t.Fatalf("restore %s after rotation failed: %v", id, err)
+		}
+		plain, err := os.ReadFile(out)
+		if err != nil || string(plain) != "synthetic secret" {
+			t.Fatalf("restored %s mismatch: %q %v", id, plain, err)
+		}
 	}
 }
