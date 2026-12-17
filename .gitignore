@@ -18,3 +18,5 @@ rclone.conf
 identity.txt
 *-identity.txt
 client_secret*.json
+
+!internal/postgres/dependencies.sql

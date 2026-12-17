@@ -38,6 +38,16 @@ The command prints the path, size, and SHA-256 of the new file as JSON. Pick a n
 
 Recover each archive with a compatible database engine. Moving data between MongoDB and PostgreSQL requires a separate migration. MySQL and other engines currently require their own backup and restore tooling.
 
+## Plan 1 and Plan 2 validation
+
+| Plan | Workflows exercised with synthetic data |
+| --- | --- |
+| Plan 1 — Backup and recovery | PostgreSQL selective export with dependency checks, encrypted backup to a local rclone remote, restore into an empty PostgreSQL database, and cron and interval backups restored from that remote. The drills also cover Supabase and Neon metadata via mock HTTP APIs and MongoDB metadata plus native restore using a local MongoDB instance. |
+| Plan 2 — PostgreSQL migration | Export and verification, masking in scratch databases, transactional restore and reconciliation, resume after interruption, and libpq service-file cutover and rollback. Regression cases cover cascade and trigger side effects during masking and changed view definitions before rollback. |
+
+See the [validation report](docs/validation-plan-1-2.md) for commands, versions, assertions, and coverage limits. See the [PostgreSQL migration guide](docs/postgresql-migration.md) for target and cutover requirements.
+
+
 ## Run the dashboard locally
 
 Install Node 22.13 or later and the backup tools for the databases you want to connect. From the repository root, build the worker and create private dashboard state. Use the same managed key on later runs to read saved connections.

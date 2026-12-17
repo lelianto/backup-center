@@ -12,37 +12,64 @@ import (
 
 // Source uses libpq environment settings and a password file.
 type Source struct {
-	Supabase bool
+	Supabase    bool
+	DumpOptions DumpOptions
 }
 
 func (s Source) Export(ctx context.Context, w io.Writer) error {
-	for _, key := range []string{"PGHOST", "PGUSER", "PGDATABASE", "PGPASSFILE", "PGSSLROOTCERT"} {
-		if os.Getenv(key) == "" {
-			return fmt.Errorf("%s required", key)
-		}
-	}
-	if os.Getenv("PGPASSWORD") != "" || os.Getenv("PGSERVICE") != "" {
-		return errors.New("use PGPASSFILE and explicit connection settings")
-	}
-	if strings.ContainsAny(os.Getenv("PGDATABASE"), "=:/") {
-		return errors.New("PGDATABASE must be a database name, not a connection string")
+	args, err := BuildDumpArgs(s.DumpOptions)
+	if err != nil {
+		return err
 	}
 	if s.Supabase && os.Getenv("PGPORT") != "5432" {
 		return errors.New("Supabase requires direct or session pooler port 5432")
 	}
-	cmd := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--no-password")
+	env, err := connectionEnv(os.Getenv("PGDATABASE"))
+	if err != nil {
+		return err
+	}
+	if s.DumpOptions.IncludeDependencies {
+		return exportWithDependencies(ctx, s.DumpOptions, env, w)
+	}
+	return runDump(ctx, args, env, w)
+}
+
+func connectionEnv(database string) ([]string, error) {
+	return connectionEnvWith(database, os.Getenv)
+}
+
+func connectionEnvWith(database string, get func(string) string) ([]string, error) {
+	for _, key := range []string{"PGHOST", "PGUSER", "PGPASSFILE", "PGSSLROOTCERT"} {
+		if get(key) == "" {
+			return nil, fmt.Errorf("%s required", key)
+		}
+	}
+	if get("PGPASSWORD") != "" || get("PGSERVICE") != "" {
+		return nil, errors.New("use PGPASSFILE and explicit connection settings")
+	}
+	if database == "" {
+		return nil, errors.New("database name required")
+	}
+	if strings.ContainsAny(database, "=:/\x00\r\n") {
+		return nil, errors.New("expected a plain database name")
+	}
 	env := []string{}
 	for _, v := range os.Environ() {
 		if !strings.HasPrefix(v, "PG") {
 			env = append(env, v)
 		}
 	}
-	for _, key := range []string{"PGHOST", "PGPORT", "PGUSER", "PGDATABASE", "PGPASSFILE", "PGSSLROOTCERT", "PGCHANNELBINDING"} {
-		if v := os.Getenv(key); v != "" {
+	for _, key := range []string{"PGHOST", "PGPORT", "PGUSER", "PGPASSFILE", "PGSSLROOTCERT", "PGCHANNELBINDING"} {
+		if v := get(key); v != "" {
 			env = append(env, key+"="+v)
 		}
 	}
-	cmd.Env = append(env, "PGSSLMODE=verify-full", "PGCONNECT_TIMEOUT=15", "PGGSSENCMODE=disable")
+	return append(env, "PGDATABASE="+database, "PGSSLMODE=verify-full", "PGCONNECT_TIMEOUT=15", "PGGSSENCMODE=disable"), nil
+}
+
+func runDump(ctx context.Context, args, env []string, w io.Writer) error {
+	cmd := exec.CommandContext(ctx, "pg_dump", args...)
+	cmd.Env = env
 	cmd.Stdout = w
 	// Do not emit raw server errors, which may contain sensitive information.
 	cmd.Stderr = io.Discard

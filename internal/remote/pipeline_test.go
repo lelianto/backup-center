@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lelianto/dbraft/internal/storage"
 )
 
 type fixture struct{ fail bool }
@@ -108,6 +111,15 @@ func TestPipeline(t *testing.T) {
 	manifest, err := os.ReadFile(filepath.Join(dir, "good.age.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := Run(ctx, fixture{}, strings.TrimSpace(string(pub)), dest, "good.age"); !errors.Is(err, storage.ErrAlreadyExists) {
+		t.Fatalf("duplicate backup name did not fail closed: %v", err)
+	}
+	for name, expected := range map[string][]byte{"good.age": raw, "good.age.json": manifest} {
+		actual, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !bytes.Equal(actual, expected) {
+			t.Fatalf("duplicate backup modified %s: %v", name, err)
+		}
 	}
 	if e = os.WriteFile(filepath.Join(dir, "copied.age.json"), manifest, 0600); e != nil {
 		t.Fatal(e)

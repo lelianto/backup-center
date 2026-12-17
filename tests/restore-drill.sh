@@ -38,8 +38,10 @@ PY
 read -r postgres_port worker_port < <(reserve_ports)
 unset PGSERVICE PGSERVICEFILE PGPASSWORD PGHOSTADDR PGOPTIONS
 # Keep the worker on the disposable fixture even when invoked from a configured shell.
-unset DBRAFT_REMOTE DBRAFT_AGE_RECIPIENT DBRAFT_MANIFEST_KEY_FILE DBRAFT_SOURCE \
+unset DBRAFT_REMOTE DBRAFT_AGE_RECIPIENT DBRAFT_MANIFEST_KEY_FILE DBRAFT_MANIFEST_KEYRING_FILE DBRAFT_SOURCE \
   DBRAFT_WORKER_TOKEN DBRAFT_MANAGEMENT_TOKEN DBRAFT_STATE_DIR DBRAFT_LISTEN_ADDR
+unset DBRAFT_SCHEDULE_CRON DBRAFT_SCHEDULE_INTERVAL DBRAFT_SCHEDULE_TIMEZONE \
+  BACKUP_SCHEDULE_CRON BACKUP_SCHEDULE_INTERVAL BACKUP_SCHEDULE_TIMEZONE
 export PGHOST=127.0.0.1 PGPORT="$postgres_port" PGUSER=backup_fixture PGDATABASE=postgres
 export PGSSLMODE=verify-full PGCONNECT_TIMEOUT=3
 export PGSSLROOTCERT="$fixture/pg/server.crt" PGPASSFILE="$fixture/pgpass"
@@ -256,8 +258,477 @@ PGUSER=backup_fixture pg_restore --exit-on-error --no-owner --no-privileges --db
 actual="$(PGUSER=backup_fixture psql -X -At -d restore_target -c "SELECT string_agg(id::text || ':' || value, '|' ORDER BY id) FROM drill_rows")"
 [[ "$actual" == "$expected" ]]
 
+# Start Plan 2 migration fixture.
+(
+  export PGUSER=backup_fixture
+  psql -Xq -v ON_ERROR_STOP=1 -c 'CREATE DATABASE migrate_source' \
+    -c 'CREATE DATABASE migrate_masked' -c 'CREATE DATABASE migrate_rejected' \
+    -c 'CREATE DATABASE migrate_resume'
+  psql -Xq -v ON_ERROR_STOP=1 -d migrate_source <<'SQL'
+CREATE SCHEMA app;
+CREATE TABLE app.customers (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  email text NOT NULL UNIQUE, display_name text NOT NULL, notes text, category text NOT NULL
+);
+CREATE TABLE app.orders (
+  id bigint PRIMARY KEY, customer_id bigint NOT NULL REFERENCES app.customers(id), total numeric(8,2)
+);
+CREATE INDEX order_customer_idx ON app.orders(customer_id);
+CREATE VIEW app.order_totals AS SELECT id, total FROM app.orders;
+ALTER TABLE app.orders ENABLE ROW LEVEL SECURITY;
+CREATE POLICY order_policy ON app.orders USING (true);
+INSERT INTO app.customers(email,display_name,notes,category) VALUES
+  ('alice@example.test','Alice','private note','retail'),
+  ('bob@example.test','Bob',NULL,'wholesale');
+INSERT INTO app.orders VALUES (9,1,19.95),(3,2,42.00);
+SQL
+  export PGDATABASE=migrate_source
+  export DBRAFT_MIGRATE_SCRATCH_PGHOST="$PGHOST" DBRAFT_MIGRATE_SCRATCH_PGPORT="$PGPORT"
+  export DBRAFT_MIGRATE_SCRATCH_PGUSER="$PGUSER" DBRAFT_MIGRATE_SCRATCH_PGDATABASE=postgres
+  export DBRAFT_MIGRATE_SCRATCH_PGPASSFILE="$PGPASSFILE" DBRAFT_MIGRATE_SCRATCH_PGSSLROOTCERT="$PGSSLROOTCERT"
+  export DBRAFT_MIGRATE_TARGET_PGHOST="$PGHOST" DBRAFT_MIGRATE_TARGET_PGPORT="$PGPORT"
+  export DBRAFT_MIGRATE_TARGET_PGUSER="$PGUSER"
+  export DBRAFT_MIGRATE_TARGET_PGPASSFILE="$PGPASSFILE" DBRAFT_MIGRATE_TARGET_PGSSLROOTCERT="$PGSSLROOTCERT"
+  cat >"$fixture/mask.json" <<'JSON'
+{
+  "targetEnvironment": "test",
+  "strictPII": true,
+  "requiredColumns": ["app.customers.email", "app.customers.display_name", "app.customers.notes"],
+  "rules": [
+    {"table":"app.customers","column":"email","strategy":"email"},
+    {"table":"app.customers","column":"display_name","strategy":"redact"},
+    {"table":"app.customers","column":"notes","strategy":"nullify"},
+    {"table":"app.customers","column":"category","strategy":"constant","constant":"synthetic 'category'"}
+  ]
+}
+JSON
+  "$fixture/dbraft" migrate -target-db migrate_masked -mask-policy "$fixture/mask.json" \
+    | jq -e '.committed and (.target == "migrate_masked") and .diff.reconciled and (.tables == 2) and (.rows == 4) and (.maskRules == 4) and (.sourceSha256 != .maskedSha256)' >/dev/null
+  psql_migrated() { psql -XAt -v ON_ERROR_STOP=1 -d migrate_masked "$@"; }
+  [[ "$(psql_migrated -c "SELECT count(*) FROM app.customers WHERE email LIKE '%@masked.invalid' AND display_name='[REDACTED]' AND notes IS NULL AND category='synthetic ''category'''")" == 2 ]]
+  [[ "$(psql_migrated -c "SELECT string_agg(id::text || ':' || customer_id::text || ':' || total::text, '|' ORDER BY id) FROM app.orders")" == '3:2:42.00|9:1:19.95' ]]
+  [[ "$(psql -XAt -c "SELECT email || ':' || display_name FROM app.customers WHERE id=1")" == 'alice@example.test:Alice' ]]
+  [[ "$(psql_migrated -c "SELECT to_regclass('app.order_customer_idx') IS NOT NULL AND (SELECT relrowsecurity FROM pg_class WHERE oid='app.orders'::regclass)")" == t ]]
+  [[ "$(psql_migrated -c "WITH inserted AS (INSERT INTO app.customers(email,display_name,category) VALUES ('other@masked.invalid','[REDACTED]','synthetic') RETURNING id) SELECT id FROM inserted")" == 3 ]]
+
+  jq '.rules += [{"table":"app.customers","column":"typo","strategy":"redact"}]' \
+    "$fixture/mask.json" >"$fixture/bad-mask.json"
+  if "$fixture/dbraft" migrate -target-db migrate_rejected -mask-policy "$fixture/bad-mask.json" \
+      >"$fixture/migrate-rejected.log" 2>&1; then
+    printf 'Migration accepted a rule for a missing column\n' >&2
+    exit 1
+  fi
+  grep -F 'missing column' "$fixture/migrate-rejected.log" >/dev/null
+  [[ "$(psql -XAt -d migrate_rejected -c "SELECT to_regnamespace('app') IS NULL")" == t ]]
+
+  # Hold the same advisory lock as the target restore so interruption occurs
+  # after a durable masked checkpoint but before any target changes.
+  state="$fixture/migrate-checkpoint"
+  PGAPPNAME=dbraft_resume_gate psql -Xq -v ON_ERROR_STOP=1 -d migrate_resume \
+    -c 'SELECT pg_advisory_lock(1463890273, 1146241364); SELECT pg_sleep(120)' >"$fixture/migrate-gate.log" 2>&1 &
+  gate_pid=$!
+  lock_count() {
+    psql -XAt -v ON_ERROR_STOP=1 -d postgres -c \
+      "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND classid=1463890273 AND objid=1146241364 AND database=(SELECT oid FROM pg_database WHERE datname='migrate_resume') AND granted=$1"
+  }
+  for _ in {1..40}; do
+    [[ "$(lock_count true)" == 1 ]] && break
+    sleep 0.1
+  done
+  [[ "$(lock_count true)" == 1 ]]
+  "$fixture/dbraft" migrate -target-db migrate_resume -mask-policy "$fixture/mask.json" \
+    -checkpoint-dir "$state" >"$fixture/migrate-interrupted.log" 2>&1 &
+  migrate_pid=$!
+  ready=""
+  for _ in {1..120}; do
+    if [[ -f "$state/checkpoint.json" ]] && jq -e '.stage == "ready"' "$state/checkpoint.json" >/dev/null &&
+        [[ "$(lock_count false)" == 1 ]]; then
+      ready=1
+      break
+    fi
+    kill -0 "$migrate_pid" 2>/dev/null || break
+    sleep 0.25
+  done
+  if [[ -z "$ready" ]]; then
+    cat "$fixture/migrate-interrupted.log" >&2
+    kill -TERM "$migrate_pid" 2>/dev/null || true
+    wait "$migrate_pid" 2>/dev/null || true
+    exit 1
+  fi
+  if "$fixture/dbraft" migrate -target-db migrate_resume -mask-policy "$fixture/mask.json" \
+      -checkpoint-dir "$state" -resume >"$fixture/migrate-locked.log" 2>&1; then
+    printf 'Migration allowed concurrent use of a checkpoint\n' >&2
+    exit 1
+  fi
+  grep -F 'checkpoint is locked' "$fixture/migrate-locked.log" >/dev/null
+  kill -KILL "$migrate_pid"
+  wait "$migrate_pid" 2>/dev/null || true
+  psql -XAt -v ON_ERROR_STOP=1 -d postgres -c \
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='migrate_resume' AND application_name='dbraft_resume_gate'" >/dev/null
+  wait "$gate_pid" 2>/dev/null || true
+  [[ "$(psql -XAt -d migrate_resume -c "SELECT to_regnamespace('app') IS NULL")" == t ]]
+  cp "$state/checkpoint.json" "$fixture/ready-checkpoint.json"
+  masked_hash="$(jq -er '.report.maskedSha256' "$fixture/ready-checkpoint.json")"
+  route_action() {
+    local action="$1"
+    shift
+    "$fixture/dbraft" "$action" -target-db migrate_resume -mask-policy "$fixture/mask.json" \
+      -checkpoint-dir "$state" "$@"
+  }
+  if route_action migrate-cutover -confirm-quiesced >"$fixture/cutover-early.log" 2>&1; then
+    printf 'Cutover accepted a migration before reconciliation and commit\n' >&2
+    exit 1
+  fi
+  grep -F 'requires a committed and reconciled checkpoint' "$fixture/cutover-early.log" >/dev/null
+  [[ ! -e "$state/pg_service.conf" ]]
+
+  cp "$state/masked.dump" "$fixture/masked-checkpoint-copy"
+  printf 'tampered' >>"$state/masked.dump"
+  if "$fixture/dbraft" migrate -target-db migrate_resume -mask-policy "$fixture/mask.json" \
+      -checkpoint-dir "$state" -resume >"$fixture/migrate-tampered.log" 2>&1; then
+    printf 'Migration resumed from a modified checkpoint archive\n' >&2
+    exit 1
+  fi
+  grep -F 'archive integrity check failed' "$fixture/migrate-tampered.log" >/dev/null
+  mv "$fixture/masked-checkpoint-copy" "$state/masked.dump"
+  jq '.rules[0].strategy = "hash"' "$fixture/mask.json" >"$fixture/changed-mask.json"
+  if "$fixture/dbraft" migrate -target-db migrate_resume -mask-policy "$fixture/changed-mask.json" \
+      -checkpoint-dir "$state" -resume >"$fixture/migrate-changed.log" 2>&1; then
+    printf 'Migration resumed with a different masking policy\n' >&2
+    exit 1
+  fi
+  grep -F 'checkpoint does not match' "$fixture/migrate-changed.log" >/dev/null
+  psql -Xq -v ON_ERROR_STOP=1 -c "UPDATE app.customers SET email = 'changed-after-checkpoint@example.test' WHERE id=1"
+  "$fixture/dbraft" migrate -target-db migrate_resume -mask-policy "$fixture/mask.json" \
+    -checkpoint-dir "$state" -resume | jq -e --arg hash "$masked_hash" '.committed and (.maskedSha256 == $hash) and .diff.reconciled' >/dev/null
+  [[ "$(psql -XAt -d migrate_resume -c "SELECT count(*) FROM app.customers WHERE email LIKE '%@masked.invalid'")" == 2 ]]
+  [[ ! -e "$state/masked.dump" ]]
+
+  # Model a local checkpoint write lost after PostgreSQL committed.
+  cp "$fixture/ready-checkpoint.json" "$state/checkpoint.json"
+  "$fixture/dbraft" migrate -target-db migrate_resume -mask-policy "$fixture/mask.json" \
+    -checkpoint-dir "$state" -resume | jq -e '.committed and .diff.reconciled' >/dev/null
+  jq -e '.stage == "complete"' "$state/checkpoint.json" >/dev/null
+  route_action migrate-route | jq -e '.active == "source" and .changed' >/dev/null
+  service_database() {
+    PGSERVICEFILE="$state/pg_service.conf" psql -XAt -v ON_ERROR_STOP=1 'service=dbraft' -c 'SELECT current_database()'
+  }
+  [[ "$(service_database)" == migrate_source ]]
+  if route_action migrate-cutover -confirm-quiesced >"$fixture/cutover-drift.log" 2>&1; then
+    printf 'Cutover accepted a source modified after export\n' >&2
+    exit 1
+  fi
+  grep -F 'source drift check' "$fixture/cutover-drift.log" >/dev/null
+  [[ "$(service_database)" == migrate_source ]]
+  psql -Xq -v ON_ERROR_STOP=1 -c "UPDATE app.customers SET email = 'alice@example.test' WHERE id=1"
+  route_action migrate-cutover -confirm-quiesced | jq -e '.active == "target" and .changed' >/dev/null
+  [[ "$(service_database)" == migrate_resume ]]
+
+  psql -Xq -v ON_ERROR_STOP=1 -d migrate_resume -c "UPDATE app.orders SET total=99 WHERE id=9"
+  if route_action migrate-rollback -confirm-quiesced >"$fixture/rollback-drift.log" 2>&1; then
+    printf 'Rollback accepted target writes after cutover\n' >&2
+    exit 1
+  fi
+  grep -F 'target drift check' "$fixture/rollback-drift.log" >/dev/null
+  [[ "$(service_database)" == migrate_resume ]]
+  psql -Xq -v ON_ERROR_STOP=1 -d migrate_resume -c "UPDATE app.orders SET total=19.95 WHERE id=9"
+  psql -Xq -v ON_ERROR_STOP=1 -d migrate_resume -c "SELECT nextval('app.customers_id_seq')" >/dev/null
+  if route_action migrate-rollback -confirm-quiesced >"$fixture/rollback-sequence.log" 2>&1; then
+    printf 'Rollback accepted sequence drift after cutover\n' >&2
+    exit 1
+  fi
+  grep -F 'sequence state differs' "$fixture/rollback-sequence.log" >/dev/null
+  psql -Xq -v ON_ERROR_STOP=1 -d migrate_resume -c "SELECT setval('app.customers_id_seq',2,true)" >/dev/null
+  psql -Xq -v ON_ERROR_STOP=1 -d migrate_resume -c \
+    'CREATE OR REPLACE VIEW app.order_totals AS SELECT id, (total+100)::numeric(8,2) AS total FROM app.orders'
+  if route_action migrate-rollback -confirm-quiesced >"$fixture/rollback-view.log" 2>&1; then
+    printf 'Rollback accepted a changed view definition\n' >&2
+    exit 1
+  fi
+  grep -F 'view definitions differ' "$fixture/rollback-view.log" >/dev/null
+  [[ "$(service_database)" == migrate_resume ]]
+  psql -Xq -v ON_ERROR_STOP=1 -d migrate_resume -c 'CREATE OR REPLACE VIEW app.order_totals AS SELECT id, total FROM app.orders'
+  route_action migrate-rollback -confirm-quiesced | jq -e '.active == "source" and .changed' >/dev/null
+  [[ "$(service_database)" == migrate_source ]]
+  [[ "$(psql -XAt -d migrate_resume -c "SELECT count(*) FROM app.customers WHERE email LIKE '%@masked.invalid'")" == 2 ]]
+  printf 'Plan 2 cutover and rollback switched libpq connections and refused unreconciled or changed data.\n'
+  printf 'Checkpoint resume passed after interruption, archive tampering, and a previously committed restore.\n'
+
+  psql -Xq -v ON_ERROR_STOP=1 -d migrate_source <<'SQL'
+CREATE TABLE app.subscriptions (email text REFERENCES app.customers(email) ON UPDATE CASCADE);
+CREATE TABLE app.audit (previous_email text);
+CREATE FUNCTION app.log_subscription_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN INSERT INTO app.audit VALUES (OLD.email); RETURN NEW; END;
+$fn$;
+CREATE TRIGGER audit_subscription AFTER UPDATE ON app.subscriptions
+FOR EACH ROW EXECUTE FUNCTION app.log_subscription_change();
+INSERT INTO app.subscriptions VALUES ('alice@example.test');
+SQL
+  if "$fixture/dbraft" migrate -target-db migrate_rejected -mask-policy "$fixture/mask.json" \
+      >"$fixture/migrate-cascade.log" 2>&1; then
+    printf 'Migration accepted masking that could expose original values through a cascade trigger\n' >&2
+    exit 1
+  fi
+  grep -F 'app.customers.email could trigger a foreign-key ON UPDATE action' "$fixture/migrate-cascade.log" >/dev/null
+  [[ "$(psql -XAt -d migrate_rejected -c "SELECT to_regnamespace('app') IS NULL")" == t ]]
+  [[ "$(psql -XAt -d migrate_source -c "SELECT count(*) FROM app.audit")" == 0 ]]
+  psql -Xq -v ON_ERROR_STOP=1 -d migrate_source \
+    -c 'DROP TABLE app.subscriptions' -c 'DROP FUNCTION app.log_subscription_change()' -c 'DROP TABLE app.audit'
+
+  psql -Xq -v ON_ERROR_STOP=1 -d migrate_source <<'SQL'
+CREATE FUNCTION app.database_label() RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT current_database()::text';
+CREATE TABLE app.drift (id integer PRIMARY KEY, label text GENERATED ALWAYS AS (app.database_label()) STORED);
+INSERT INTO app.drift(id) VALUES (1);
+SQL
+  if "$fixture/dbraft" migrate -target-db migrate_rejected -mask-policy "$fixture/mask.json" \
+      >"$fixture/migrate-drift.log" 2>&1; then
+    printf 'Migration accepted target data that differed from the masked staging database\n' >&2
+    exit 1
+  fi
+  grep -F 'migration reconciliation failed' "$fixture/migrate-drift.log" >/dev/null
+  grep -F 'checksum differs' "$fixture/migrate-drift.log" >/dev/null
+  [[ "$(psql -XAt -d migrate_rejected -c "SELECT to_regnamespace('app') IS NULL")" == t ]]
+  [[ "$(psql -XAt -d postgres -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'dbraft_migrate_%'")" == 0 ]]
+  printf 'Plan 2 migration restored masked data, reconciled it, and cleaned up scratch databases.\n'
+)
+# End Plan 2 migration fixture.
+
+run_scheduled_case() (
+  local kind="$1" cron="$2" interval="$3" dir="$fixture/scheduler-$1" record backup_id=""
+  mkdir -p "$dir/state"
+  export DBRAFT_SCHEDULE_CRON="$cron" DBRAFT_SCHEDULE_INTERVAL="$interval" DBRAFT_SCHEDULE_TIMEZONE=""
+  export DBRAFT_STATE_DIR="$dir/state" DBRAFT_REMOTE="drill:$dir/remote" DBRAFT_LISTEN_ADDR=127.0.0.1:0
+  export DBRAFT_SUPERVISED=0
+  "$fixture/dbraft" serve >"$dir/worker.log" 2>&1 &
+  local scheduler_pid=$!
+  trap 'kill "$scheduler_pid" 2>/dev/null || true; wait "$scheduler_pid" 2>/dev/null || true' EXIT
+  for _ in {1..120}; do
+    for record in "$dir"/state/sched-*.json; do
+      [[ -f "$record" ]] || continue
+      if backup_id="$(jq -er 'select(.Status == "succeeded" and .Trigger == "local_schedule") | .ID' "$record")"; then
+        break 2
+      fi
+    done
+    kill -0 "$scheduler_pid" 2>/dev/null || break
+    sleep 0.25
+  done
+  if [[ -z "$backup_id" ]]; then
+    cat "$dir/worker.log" >&2
+    printf 'No verified backup from %s schedule\n' "$kind" >&2
+    exit 1
+  fi
+  kill -TERM "$scheduler_pid"
+  wait "$scheduler_pid"
+  trap - EXIT
+  [[ -f "$dir/remote/$backup_id.age" && -f "$dir/remote/$backup_id.age.json" ]]
+  PGUSER=backup_fixture "$fixture/dbraft" restore -id "$backup_id" -identity "$fixture/identity" \
+    -target-db "restore_scheduled_$kind" >/dev/null
+  [[ "$(PGUSER=backup_fixture psql -XAt -d "restore_scheduled_$kind" \
+    -c "SELECT string_agg(id::text || ':' || value, '|' ORDER BY id) FROM drill_rows")" == "$expected" ]]
+  printf 'Scheduled %s backup restored: %s\n' "$kind" "$backup_id"
+)
+
+PGUSER=backup_fixture psql -Xq -v ON_ERROR_STOP=1 \
+  -c 'CREATE DATABASE restore_scheduled_interval' -c 'CREATE DATABASE restore_scheduled_cron'
+run_scheduled_case interval "" "1s"
+run_scheduled_case cron "*/2 * * * * *" ""
+
+(
+  export PGUSER=backup_fixture
+  psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
+CREATE ROLE restore_operator LOGIN;
+CREATE DATABASE restore_direct_by_id OWNER restore_operator;
+CREATE DATABASE restore_direct_by_manifest;
+CREATE DATABASE restore_direct_occupied;
+CREATE DATABASE restore_direct_rollback;
+CREATE DATABASE restore_direct_race;
+ALTER DATABASE restore_direct_race SET default_transaction_isolation = 'repeatable read';
+CREATE DATABASE restore_direct_tampered;
+SQL
+  psql -Xq -v ON_ERROR_STOP=1 -d restore_direct_occupied -c 'CREATE TABLE sentinel(value text)' \
+    -c "INSERT INTO sentinel VALUES ('keep me')"
+  PGUSER=restore_operator "$fixture/dbraft" restore -id "$fresh" -identity "$fixture/identity" -target-db restore_direct_by_id \
+    | jq -e '.Restored and .Database == "restore_direct_by_id"' >/dev/null
+  "$fixture/dbraft" restore -manifest "$fixture/verified-manifest.json" -identity "$fixture/identity" \
+    -target-db restore_direct_by_manifest >/dev/null
+  for target in restore_direct_by_id restore_direct_by_manifest; do
+    [[ "$(psql -XAt -d "$target" -c "SELECT string_agg(id::text || ':' || value, '|' ORDER BY id) FROM drill_rows")" == "$expected" ]]
+  done
+  if "$fixture/dbraft" restore -id "$fresh" -identity "$fixture/identity" \
+      -target-db restore_direct_occupied >"$fixture/occupied.log" 2>&1; then
+    printf 'Direct restore accepted a non-empty target\n' >&2
+    exit 1
+  fi
+  grep -F 'target is not empty' "$fixture/occupied.log" >/dev/null
+  [[ "$(psql -XAt -d restore_direct_occupied -c 'SELECT value FROM sentinel')" == 'keep me' ]]
+  [[ "$(psql -XAt -d restore_direct_occupied -c "SELECT to_regclass('public.drill_rows') IS NULL")" == t ]]
+
+  # Both restores use the same target. Only the first may observe it empty.
+  direct_race() {
+    "$fixture/dbraft" restore -id "$fresh" -identity "$fixture/identity" -target-db restore_direct_race
+  }
+  direct_race >"$fixture/race-a.log" 2>&1 &
+  first=$!
+  direct_race >"$fixture/race-b.log" 2>&1 &
+  second=$!
+  successes=0
+  if wait "$first"; then successes=$((successes + 1)); fi
+  if wait "$second"; then successes=$((successes + 1)); fi
+  [[ "$successes" == 1 ]]
+  grep -F 'target is not empty' "$fixture/race-a.log" "$fixture/race-b.log" >/dev/null
+  [[ "$(psql -XAt -d restore_direct_race -c 'SELECT count(*) FROM drill_rows')" == 2 ]]
+
+  psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
+CREATE TABLE restore_parent(id integer PRIMARY KEY);
+CREATE TABLE restore_child(id integer REFERENCES restore_parent);
+INSERT INTO restore_parent VALUES (1);
+INSERT INTO restore_child VALUES (1);
+SQL
+  DBRAFT_REMOTE="$manual_remote" "$fixture/dbraft" remote-postgres -mode selective \
+    -table public.restore_child -name missing-dependency.age >/dev/null
+  if DBRAFT_REMOTE="$manual_remote" "$fixture/dbraft" restore -id missing-dependency \
+      -identity "$fixture/identity" -target-db restore_direct_rollback >"$fixture/rollback.log" 2>&1; then
+    printf 'Direct restore accepted an archive with a missing dependency\n' >&2
+    exit 1
+  fi
+  grep -E 'could not (apply PostgreSQL archive|finish PostgreSQL restore)|PostgreSQL restore failed' "$fixture/rollback.log" >/dev/null
+  [[ "$(psql -XAt -d restore_direct_rollback -c "SELECT to_regclass('public.restore_child') IS NULL")" == t ]]
+)
+
+(
+  export PGUSER=backup_fixture
+  psql -Xq -v ON_ERROR_STOP=1 -c 'CREATE DATABASE restore_metadata_supabase' \
+    -c 'CREATE DATABASE restore_metadata_neon' -c 'CREATE DATABASE restore_direct_metadata'
+  cd "$repo_dir"
+  DBRAFT_HOSTED_METADATA_FIXTURE="$fixture" DBRAFT_REMOTE="drill:$fixture/hosted-metadata" \
+    go test -count=1 -v ./internal/cli -run '^TestHostedMetadataBackup$'
+  DBRAFT_REMOTE="drill:$fixture/hosted-metadata" "$fixture/dbraft" restore -id metadata-neon \
+    -identity "$fixture/identity" -target-db restore_direct_metadata >/dev/null
+  [[ "$(psql -XAt -d restore_direct_metadata -c 'SELECT count(*) FROM drill_rows')" == 2 ]]
+)
+
+# Use separate targets for schema selection and staged table recovery.
+(
+  export PGUSER=backup_fixture
+  psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
+CREATE SCHEMA selected;
+CREATE TABLE selected."Records" (id integer PRIMARY KEY, value text NOT NULL);
+INSERT INTO selected."Records" VALUES (1, 'selected row');
+CREATE TABLE selected.records (id integer PRIMARY KEY);
+INSERT INTO selected.records VALUES (2);
+CREATE DATABASE restore_schema_scope;
+CREATE DATABASE restore_table_scope;
+CREATE DATABASE restore_named_scope;
+CREATE SCHEMA dependency_root;
+CREATE SCHEMA dependency_parent;
+CREATE SCHEMA dependency_types;
+CREATE SCHEMA dependency_partitions;
+CREATE TYPE dependency_types.status AS ENUM ('ready', 'done');
+CREATE TABLE dependency_parent.regions (id integer PRIMARY KEY);
+CREATE TABLE dependency_parent.accounts (
+  id integer PRIMARY KEY, region_id integer REFERENCES dependency_parent.regions
+);
+CREATE TABLE dependency_parent.out_of_scope (value text);
+CREATE TABLE dependency_root.events (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  account_id integer REFERENCES dependency_parent.accounts,
+  status dependency_types.status DEFAULT 'ready'::dependency_types.status
+);
+CREATE VIEW dependency_root.event_summary AS
+  SELECT e.id, r.id AS region_id, e.status FROM dependency_root.events e
+  JOIN dependency_parent.accounts a ON a.id = e.account_id
+  JOIN dependency_parent.regions r ON r.id = a.region_id;
+CREATE TABLE dependency_root.measurements (day date, value integer) PARTITION BY RANGE (day);
+CREATE TABLE dependency_partitions.measurements_2026 PARTITION OF dependency_root.measurements
+  FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+INSERT INTO dependency_parent.regions VALUES (3);
+INSERT INTO dependency_parent.accounts VALUES (7, 3);
+INSERT INTO dependency_parent.out_of_scope VALUES ('must stay out of the archive');
+INSERT INTO dependency_root.events (account_id) VALUES (7);
+INSERT INTO dependency_root.measurements VALUES ('2026-12-16', 42);
+CREATE DATABASE restore_dependencies;
+CREATE DATABASE restore_dependency_definitions;
+SQL
+
+  "$fixture/dbraft" postgres -mode selective -schema selected -output "$fixture/schema-scope.dump" >/dev/null
+  pg_restore --exit-on-error --single-transaction --dbname=restore_schema_scope "$fixture/schema-scope.dump"
+  [[ "$(psql -XAt -d restore_schema_scope -c "SELECT value FROM selected.\"Records\" WHERE id=1")" == 'selected row' ]]
+  [[ "$(psql -XAt -d restore_schema_scope -c "SELECT to_regclass('public.drill_rows') IS NULL")" == t ]]
+
+  DBRAFT_REMOTE="$manual_remote" "$fixture/dbraft" remote-postgres -mode selective \
+    -table selected.Records -name plan1-selective.age >/dev/null
+  DBRAFT_REMOTE="$manual_remote" "$fixture/dbraft" restore-archive -id plan1-selective \
+    -identity "$fixture/identity" -output "$fixture/named-scope.dump" >/dev/null
+  psql -Xq -v ON_ERROR_STOP=1 -d restore_named_scope -c 'CREATE SCHEMA selected'
+  pg_restore --exit-on-error --single-transaction --dbname=restore_named_scope "$fixture/named-scope.dump"
+  [[ "$(psql -XAt -d restore_named_scope -c 'SELECT value FROM selected."Records" WHERE id=1')" == 'selected row' ]]
+  [[ "$(psql -XAt -d restore_named_scope -c "SELECT to_regclass('selected.records') IS NULL")" == t ]]
+
+  "$fixture/dbraft" postgres -mode schema-only -table selected.Records -output "$fixture/table-schema.dump" >/dev/null
+  psql -Xq -v ON_ERROR_STOP=1 -d restore_table_scope -c 'CREATE SCHEMA selected'
+  pg_restore --exit-on-error --single-transaction --dbname=restore_table_scope "$fixture/table-schema.dump"
+  [[ "$(psql -XAt -d restore_table_scope -c 'SELECT count(*) FROM selected."Records"')" == 0 ]]
+
+  selected_backup="$("$fixture/dbraft" backup -source postgres -mode data-only -table selected.Records)"
+  selected_id="$(jq -er '.ID' <<<"$selected_backup")"
+  "$fixture/dbraft" restore-archive -id "$selected_id" -identity "$fixture/identity" \
+    -output "$fixture/table-data.dump" >/dev/null
+  pg_restore --exit-on-error --single-transaction --dbname=restore_table_scope "$fixture/table-data.dump"
+  [[ "$(psql -XAt -d restore_table_scope -c 'SELECT value FROM selected."Records" WHERE id=1')" == 'selected row' ]]
+  [[ "$(psql -XAt -d restore_table_scope -c "SELECT to_regclass('selected.records') IS NULL")" == t ]]
+
+  dependency_backup="$("$fixture/dbraft" backup -source postgres -mode selective \
+    -table dependency_root.event_summary -table dependency_root.measurements -include-dependencies)"
+  dependency_id="$(jq -er '.ID' <<<"$dependency_backup")"
+  "$fixture/dbraft" restore-archive -id "$dependency_id" -identity "$fixture/identity" \
+    -output "$fixture/dependencies.dump" >/dev/null
+  pg_restore --exit-on-error --single-transaction --dbname=restore_dependencies "$fixture/dependencies.dump"
+  psql_dep() { psql -XAt -v ON_ERROR_STOP=1 -d restore_dependencies "$@"; }
+  [[ "$(psql_dep -c "SELECT id || ':' || region_id || ':' || status FROM dependency_root.event_summary")" == '1:3:ready' ]]
+  [[ "$(psql_dep -c 'SELECT count(*) FROM dependency_parent.out_of_scope')" == 0 ]]
+  [[ "$(psql_dep -c "SELECT to_regnamespace('selected') IS NULL")" == t ]]
+  [[ "$(psql_dep -c 'SELECT value FROM dependency_root.measurements')" == 42 ]]
+  [[ "$(psql_dep -c 'WITH inserted AS (INSERT INTO dependency_root.events (account_id) VALUES (7) RETURNING id) SELECT id FROM inserted')" == 2 ]]
+  if psql_dep -c 'INSERT INTO dependency_root.events (account_id) VALUES (999)' >"$fixture/dependency-fk.log" 2>&1; then
+    printf 'Restore did not enforce the foreign key\n' >&2
+    exit 1
+  fi
+  grep -F 'violates foreign key constraint' "$fixture/dependency-fk.log" >/dev/null
+
+  "$fixture/dbraft" postgres -mode schema-only -schema dependency_root -include-dependencies \
+    -output "$fixture/dependency-definitions.dump" >/dev/null
+  pg_restore --exit-on-error --single-transaction --dbname=restore_dependency_definitions "$fixture/dependency-definitions.dump"
+  [[ "$(psql -XAt -d restore_dependency_definitions -c 'SELECT count(*) FROM dependency_root.event_summary')" == 0 ]]
+  [[ "$(psql -XAt -d restore_dependency_definitions -c "SELECT to_regclass('dependency_partitions.measurements_2026') IS NOT NULL")" == t ]]
+
+  if "$fixture/dbraft" postgres -table selected.Records -table selected.missing \
+      -output "$fixture/missing.dump" >/dev/null 2>&1; then
+    printf 'Backup accepted an unmatched table selector\n' >&2
+    exit 1
+  fi
+  [[ ! -e "$fixture/missing.dump" ]]
+  if "$fixture/dbraft" postgres -table dependency_root.events -table dependency_root.missing \
+      -include-dependencies -output "$fixture/missing-dependency.dump" >/dev/null 2>&1; then
+    printf 'Dependency discovery accepted an unmatched table selector\n' >&2
+    exit 1
+  fi
+  [[ ! -e "$fixture/missing-dependency.dump" ]]
+  before="$(find "$fixture/remote" -type f | wc -l)"
+  if "$fixture/dbraft" backup -source postgres -schema selected -table selected.Records >/dev/null 2>&1; then
+    printf 'Backup accepted mixed schema and table selectors\n' >&2
+    exit 1
+  fi
+  [[ "$(find "$fixture/remote" -type f | wc -l)" == "$before" ]]
+)
+
 cp "$fixture/remote/$fresh.age" "$fixture/fresh-original.age"
 printf 'tampered' >>"$fixture/remote/$fresh.age"
+if PGUSER=backup_fixture "$fixture/dbraft" restore -id "$fresh" -identity "$fixture/identity" \
+    -target-db restore_direct_tampered >/dev/null 2>&1; then
+  printf 'Direct restore accepted tampered ciphertext\n' >&2
+  exit 1
+fi
+[[ "$(PGUSER=backup_fixture psql -XAt -d restore_direct_tampered -c "SELECT to_regclass('public.drill_rows') IS NULL")" == t ]]
 [[ "$(curl -sS --max-time 15 -o "$fixture/verify.json" -w '%{http_code}' -X POST \
   -H "$management_auth" "$worker_url/manage/recovery?id=$fresh")" == 422 ]]
 mv "$fixture/fresh-original.age" "$fixture/remote/$fresh.age"
