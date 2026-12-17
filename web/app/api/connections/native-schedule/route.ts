@@ -6,6 +6,7 @@ import {getManagedConnection, updateManagedConnection, type ManagedConnection, t
 import {checkOrigin, failure, json, readBody} from "../../../../lib/management-http";
 import {serverToolEnv} from "../../../../lib/managed-tools";
 import {changeManagedWorker, dbraftBinary, managedWorkerOrigin} from "../../../../lib/managed-worker";
+import {recordAudit} from "../../../../lib/audit";
 import {RequestError} from "../../../../lib/request-error";
 
 const exec = promisify(execFile);
@@ -75,6 +76,7 @@ async function postWorkspace(req: NextRequest) {
     if (schedule && !connection.storage) throw new RequestError(409, "Set up a backup destination before enabling a schedule.");
     if (JSON.stringify(schedule) === JSON.stringify(connection.nativeSchedule)) return json(await status(connection));
     const saved = await changeManagedWorker(connection, () => updateManagedConnection(connection, {nativeSchedule: schedule}));
+    recordAudit("schedule.update", connection.id, schedule ? `${schedule.kind}:${schedule.expression}` : "off");
     return json(await status(saved));
   } catch (error) {
     return failure(error, "Native schedule settings could not be saved.");

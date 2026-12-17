@@ -10,7 +10,7 @@ function focusSection(id: string) {
 export function BackupSetupGuide({connection, onOpenDatabase}: {connection?: ManagedConnectionSummary; onOpenDatabase: () => void}) {
   const current = connection ? connection.storage ? 2 : 1 : 0;
   const steps = [
-    {title: "Connect a database", detail: "Choose Neon, Supabase, PostgreSQL, or MongoDB. Test and save the connection from this server."},
+    {title: "Connect a database", detail: "Choose a supported database provider (Neon, Supabase, PostgreSQL, MySQL, MariaDB, MongoDB, or SQLite). Test and save the connection from this server."},
     {title: "Choose backup storage", detail: "Choose Google Drive, S3, or an existing rclone remote such as local storage. Save your age identity for restore."},
     {title: "Run and verify a backup", detail: "Run an encrypted backup in Overview, then select it in Recovery and verify the signed manifest."},
   ];

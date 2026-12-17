@@ -1,19 +1,26 @@
 import {createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, X509Certificate} from "node:crypto";
 import {closeSync, constants, fstatSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync} from "node:fs";
-import {join} from "node:path";
+import {basename, join} from "node:path";
 import {dbraftEnv} from "./env";
 import {RequestError} from "./request-error";
 import {store} from "./store";
 import {currentWorkspace, googleWorkspaces} from "./workspace-context";
 
-export type ConnectionProvider = "postgres" | "supabase" | "neon" | "mongo";
+export type ConnectionProvider = "postgres" | "supabase" | "neon" | "mongo" | "mysql" | "mariadb" | "sqlite";
+export function engineFamily(provider: ConnectionProvider): "postgres" | "mongo" | "mysql" | "sqlite" {
+  if (provider === "mongo" || provider === "sqlite") return provider;
+  if (provider === "mysql" || provider === "mariadb") return "mysql";
+  return "postgres";
+}
 export type ConnectionSettings = {name: string; provider: ConnectionProvider; url: string; ca?: string};
 export type NativeSchedule = {kind: "cron"; expression: string; timezone: string} | {kind: "interval"; expression: string};
+export type ManifestKeyring = {active: string; keys: Record<string, string>};
 export type ManagedConnection = ConnectionSettings & {
   id: string;
   workerToken: string;
   managementToken: string;
   manifestKey: string;
+  manifestKeyring?: ManifestKeyring;
   revision: number;
   storage?: ManagedStorage;
   sendmqKey?: string;
@@ -27,6 +34,16 @@ const connectionID = /^managed-[a-f0-9-]{36}$/;
 
 export function managedEnabled() {
   return !!dbraftEnv("MANAGED_KEY_FILE");
+}
+
+export function dashboardCapabilities() {
+  const workspaceMode = googleWorkspaces();
+  return {
+    googleWorkspaces: workspaceMode,
+    sendmq: !!dbraftEnv("MANAGED_TRIGGER_ORIGIN"),
+    alerts: !!dbraftEnv("ALERT_HOSTS"),
+    sqlite: !workspaceMode,
+  };
 }
 
 export function managedTrigger(id: string) {
@@ -128,7 +145,7 @@ export function addManagedConnection(settings: ConnectionSettings) {
   return connection;
 }
 
-export function updateManagedConnection(previous: ManagedConnection, updates: Partial<Pick<ManagedConnection, "name" | "url" | "ca" | "storage" | "sendmqKey" | "nativeSchedule" | "alerts">>) {
+export function updateManagedConnection(previous: ManagedConnection, updates: Partial<Pick<ManagedConnection, "name" | "url" | "ca" | "storage" | "sendmqKey" | "nativeSchedule" | "alerts" | "manifestKeyring">>) {
   const {key, dir} = managedStore();
   const sqlite = store(dir);
   try {
@@ -144,30 +161,93 @@ export function updateManagedConnection(previous: ManagedConnection, updates: Pa
   }
 }
 
+export function deleteManagedConnection(previous: ManagedConnection) {
+  const {key, dir} = managedStore();
+  const state = dbraftEnv("MANAGEMENT_STATE_DIR")!;
+  const sqlite = store(dir);
+  try {
+    sqlite.exec("BEGIN IMMEDIATE");
+    const current = decode(previous.id, dir, key);
+    if (current.revision !== previous.revision) throw new RequestError(409, "The connection changed. Refresh and retry.");
+    rmSync(join(dir, current.id + ".json"), {force: false});
+    sqlite.exec("COMMIT");
+  } catch (error) {
+    try {sqlite.exec("ROLLBACK");} catch {}
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new RequestError(404, "Unknown managed connection");
+    throw error;
+  } finally {
+    sqlite.close();
+  }
+  rmSync(join(state, previous.id), {recursive: true, force: true});
+}
+
+export function rotateManifestKeyring(connection: ManagedConnection): ManifestKeyring {
+  const existing = connection.manifestKeyring?.keys ?? {k1: connection.manifestKey};
+  const ids = Object.keys(existing);
+  if (ids.length >= 64) throw new RequestError(409, "Manifest keyring limit reached. Retire old keys before rotating again.");
+  const maxNum = ids.reduce((max, id) => {
+    const match = /^k(\d+)$/.exec(id);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 1);
+  const nextID = "k" + (maxNum + 1);
+  return {active: nextID, keys: {...existing, [nextID]: randomBytes(32).toString("base64")}};
+}
+
 export function connectionSummary(connection: ManagedConnection) {
   const {id, name, provider} = connection;
   const url = new URL(connection.url);
   const storage = connection.storage && {destination: connection.storage.destination, recipient: connection.storage.recipient,
     google: !!connection.storage.google, s3: !!connection.storage.s3};
-  return {id, name, provider, host: url.hostname, database: decodeURIComponent(url.pathname.slice(1)), storage,
-    scheduling: !!connection.sendmqKey};
+  const manifestKey = connection.manifestKeyring
+    ? {active: connection.manifestKeyring.active, keyCount: Object.keys(connection.manifestKeyring.keys).length}
+    : {active: "k1", keyCount: 1};
+  const host = provider === "sqlite" ? "local" : url.hostname;
+  const database = provider === "sqlite" ? basename(decodeURIComponent(url.pathname)) : decodeURIComponent(url.pathname.slice(1));
+  return {id, name, provider, host, database, storage,
+    manifestKey, scheduling: !!connection.sendmqKey};
 }
 
 export function parseConnection(input: Record<string, unknown>): ConnectionSettings {
   const {provider, connectionURL, ca} = input;
   const name = typeof input.name === "string" ? input.name.trim() : "";
+  const validProviders: ConnectionProvider[] = ["postgres", "supabase", "neon", "mongo", "mysql", "mariadb", "sqlite"];
   if (!name || name.length > 100 || /[\p{Cc}]/u.test(name) ||
-      (provider !== "postgres" && provider !== "supabase" && provider !== "neon" && provider !== "mongo")) {
+      typeof provider !== "string" || !validProviders.includes(provider as ConnectionProvider)) {
     throw new RequestError(400, "Enter a name and select a database provider.");
   }
+  const typedProvider = provider as ConnectionProvider;
   if (typeof connectionURL !== "string" || connectionURL.length > 4096 || /[\r\n\0]/.test(connectionURL)) {
     throw new RequestError(400, "Enter a valid database connection URL.");
   }
+  if (typedProvider === "sqlite") {
+    if (googleWorkspaces()) throw new RequestError(400, "SQLite host files are unavailable in personal Google workspaces.");
+    let url: URL;
+    let filePath: string;
+    try {
+      const normalized = connectionURL.startsWith("/") ? "sqlite://" + connectionURL : connectionURL;
+      const rawPath = normalized.replace(/^(?:sqlite|file):\/\//, "");
+      if (rawPath.split("/").some(seg => seg === ".." || decodeURIComponent(seg) === "..")) throw Error();
+      url = new URL(normalized);
+      if ((url.protocol !== "sqlite:" && url.protocol !== "file:") || url.hostname || url.username || url.password || url.search || url.hash) {
+        throw Error();
+      }
+      filePath = decodeURIComponent(url.pathname);
+      if (!filePath.startsWith("/") || filePath.endsWith("/") || /[\r\n\0\p{Cc}]/u.test(filePath) ||
+          filePath.split("/").some(seg => seg === "..")) {
+        throw Error();
+      }
+    } catch {
+      throw new RequestError(400, "Enter an absolute SQLite file path such as sqlite:///var/lib/app/data.db.");
+    }
+    return {name, provider: typedProvider, url: "sqlite://" + encodeURI(filePath), ca: undefined};
+  }
   let url: URL;
+  let dbName: string;
   try {
     url = new URL(connectionURL);
     const fields = [url.username, url.password, url.pathname.slice(1)].map(decodeURIComponent);
     if (fields.some(field => !field || /[\r\n\0]/.test(field)) || !/^[A-Za-z0-9_.-]+$/.test(fields[2])) throw Error();
+    dbName = fields[2];
   } catch {
     throw new RequestError(400, "The URL must include a username, password, and database name.");
   }
@@ -177,7 +257,7 @@ export function parseConnection(input: Record<string, unknown>): ConnectionSetti
     throw new RequestError(400, "The connection URL needs a TCP database host and a valid port.");
   }
   url.hostname = host;
-  if (provider === "mongo") {
+  if (typedProvider === "mongo") {
     if (!(["mongodb:", "mongodb+srv:"].includes(url.protocol)) || (url.protocol === "mongodb+srv:" && url.port)) {
       throw new RequestError(400, "Use a MongoDB connection URL.");
     }
@@ -188,12 +268,23 @@ export function parseConnection(input: Record<string, unknown>): ConnectionSetti
       }
     }
     url.searchParams.set("tls", "true");
+  } else if (typedProvider === "mysql" || typedProvider === "mariadb") {
+    const allowedProtocols = typedProvider === "mariadb" ? ["mariadb:", "mysql:"] : ["mysql:"];
+    if (!allowedProtocols.includes(url.protocol)) {
+      throw new RequestError(400, typedProvider === "mariadb" ? "Use a MariaDB or MySQL connection URL." : "Use a MySQL connection URL.");
+    }
+    if (!/^[A-Za-z0-9_]{1,64}$/.test(dbName)) {
+      throw new RequestError(400, "MySQL and MariaDB database names may contain only letters, digits, and underscores.");
+    }
+    if ([...url.searchParams.keys()].length > 0) {
+      throw new RequestError(400, "Remove URL query parameters. DBRaft enforces verified TLS automatically.");
+    }
   } else {
     if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") throw new RequestError(400, "Use a PostgreSQL connection URL.");
-    if (provider === "neon" && (!host.endsWith(".neon.tech") || host.split(".")[0].endsWith("-pooler"))) {
+    if (typedProvider === "neon" && (!host.endsWith(".neon.tech") || host.split(".")[0].endsWith("-pooler"))) {
       throw new RequestError(400, "Use the direct Neon endpoint with connection pooling disabled.");
     }
-    if (provider === "supabase" && ((!host.endsWith(".supabase.co") && !host.endsWith(".pooler.supabase.com")) ||
+    if (typedProvider === "supabase" && ((!host.endsWith(".supabase.co") && !host.endsWith(".pooler.supabase.com")) ||
         (url.port && url.port !== "5432"))) {
       throw new RequestError(400, "Use a Supabase direct endpoint or session pooler on port 5432.");
     }
@@ -215,5 +306,5 @@ export function parseConnection(input: Record<string, unknown>): ConnectionSetti
       throw new RequestError(400, "The CA certificate could not be parsed.");
     }
   }
-  return {name, provider, url: url.href, ca: typeof ca === "string" && ca ? ca : undefined};
+  return {name, provider: typedProvider, url: url.href, ca: typeof ca === "string" && ca ? ca : undefined};
 }

@@ -72,7 +72,7 @@ export function configuredDatabases(): Database[] {
     const {id, name, type} = entry;
     if (typeof id !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) ||
         typeof name !== "string" || !name.trim() || name.length > 100 ||
-        !["postgres", "supabase", "mongo"].includes(type)) throw Error("Invalid database descriptor");
+        !["postgres", "supabase", "mongo", "mysql", "mariadb", "sqlite"].includes(type)) throw Error("Invalid database descriptor");
     const workerOrigin = httpsURL(entry.workerOrigin, "/").origin;
     const workerToken = secret(entry.workerTokenEnv);
     const managementToken = secret(entry.managementTokenEnv);

@@ -251,7 +251,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
             "Set up encrypted backup storage for the saved connection, or configure the management token for a host-managed worker."}>
           <a className={primaryButton} href="#connections">Open Connections</a>
         </DashboardEmptyState></Card>}
-        {view !== "connections" && !workflow && database && !setup && <div key={database}>
+        {view !== "connections" && !workflow && database && !setup && <div key={"view-" + database}>
           {view === "overview" && <Management database={database} view="overview" historyVersion={historyVersion}/>}
           {view === "schedules" && <div className="dashboard-stack">
             {nativeScheduling && <NativeScheduleSettings database={database}/>}
@@ -260,7 +260,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
           {view === "recovery" && <Recovery database={database}/>}
           {view === "retention" && <Management database={database} view="retention" historyVersion={0}/>}
         </div>}
-        {canRunBackup && <BackupExecution key={database} database={database} open={backupOpen} onOpenChange={open => {
+        {canRunBackup && <BackupExecution key={"backup-" + database} database={database} open={backupOpen} onOpenChange={open => {
           setBackupOpen(open);
           if (!open) requestAnimationFrame(() => backupButton.current?.focus());
         }} onRun={() => setHistoryVersion(version => version + 1)}/>}

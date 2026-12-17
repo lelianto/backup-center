@@ -4,6 +4,7 @@ import {NextRequest} from "next/server";
 import {databaseFor, databases, RequestError} from "../../../lib/databases";
 import {checkOrigin, failure, json, readBody, workerManagement} from "../../../lib/management-http";
 import {history, maxHistoryPage, policy, savePolicy} from "../../../lib/management-state";
+import {listAuditEvents, recordAudit} from "../../../lib/audit";
 import {legacyStorageUsage, storageUsage} from "../../../lib/storage-usage";
 
 export const runtime = "nodejs";
@@ -19,6 +20,10 @@ async function getWorkspace(req: NextRequest) {
         managementReady: Boolean(db.managementToken && (!db.managed || db.managed.storage)),
         scheduleReady: Boolean(db.sendmqKey && db.target && db.managementToken && (!db.managed || db.managed.storage))}));
       return json({connections});
+    }
+    if (view === "audit") {
+      const limit = Number(query.get("limit") || "50");
+      return json({items: listAuditEvents(limit)});
     }
     const db = databaseFor(query.get("database"));
     switch (view) {
@@ -62,6 +67,7 @@ async function postWorkspace(req: NextRequest) {
     const body = await readBody(req);
     if (body.action === "retention-policy") {
       savePolicy(db, body.days, body.minKeep);
+      recordAudit("retention.policy", db.id, `days=${body.days} minKeep=${body.minKeep}`);
       return json({saved: true, automaticDeletion: false});
     }
     if (body.action === "retention-dry-run") {
@@ -78,6 +84,7 @@ async function postWorkspace(req: NextRequest) {
       const {days, minKeep} = policy(db);
       const response = await workerManagement(db, `retention/delete?days=${days}&minKeep=${minKeep}`, "POST", {ids: body.ids, confirm: body.confirm});
       const result = await response.json();
+      if (response.ok) recordAudit("retention.delete", db.id, `count=${body.ids.length}`);
       return json(result, response.status);
     }
     throw new RequestError(400, "Unknown action");

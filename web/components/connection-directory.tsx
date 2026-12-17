@@ -14,21 +14,31 @@ export const databaseProviders = [
   {value: "neon", label: "Neon", description: "Serverless PostgreSQL", help: "https://neon.com/docs/connect/connect-from-any-app"},
   {value: "supabase", label: "Supabase", description: "Hosted PostgreSQL", help: "https://supabase.com/docs/guides/database/connecting-to-postgres"},
   {value: "postgres", label: "PostgreSQL", description: "Self-hosted or managed"},
+  {value: "mysql", label: "MySQL", description: "Self-hosted or managed MySQL"},
+  {value: "mariadb", label: "MariaDB", description: "Self-hosted or managed MariaDB"},
   {value: "mongo", label: "MongoDB", description: "Atlas or self-hosted", help: "https://www.mongodb.com/docs/atlas/driver-connection/"},
+  {value: "sqlite", label: "SQLite", description: "Local host file (self-hosted)"},
 ];
+
+export function isPostgresProvider(provider: string) {
+  return provider === "postgres" || provider === "neon" || provider === "supabase";
+}
 
 function databaseProvider(provider: string) {
   return databaseProviders.find(item => item.value === provider)?.label ?? "Configured database";
 }
 
-export function SupportedDatabases({connections, enabled, onConnect, workflow, selected}: {
+export function SupportedDatabases({connections, enabled, onConnect, workflow, selected, sqliteEnabled = true}: {
   connections: WorkerConnection[]; enabled: boolean; onConnect: (provider: string) => void;
-  workflow?: "backup" | "migration"; selected?: string;
+  workflow?: "backup" | "migration"; selected?: string; sqliteEnabled?: boolean;
 }) {
   return <section aria-labelledby="supported-databases" className="space-y-3">
     <h2 className="text-lg font-semibold" id="supported-databases">{workflow ? "Source provider" : "Supported databases"}</h2>
     <div className="provider-catalog">
-      {databaseProviders.filter(provider => workflow !== "migration" || provider.value !== "mongo").map(provider => {
+      {databaseProviders.filter(provider =>
+        (workflow !== "migration" || isPostgresProvider(provider.value)) &&
+        (sqliteEnabled || provider.value !== "sqlite")
+      ).map(provider => {
         const count = connections.filter(item => item.provider === provider.value).length;
         const active = workflow ? selected === provider.value : undefined;
         return <Card className="provider-card" key={provider.value} data-selected={active}>

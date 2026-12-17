@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 import {createInterface} from "node:readline";
 import {dbraftEnv} from "./env";
-import {getManagedConnection, managedConnections, type ManagedConnection} from "./managed-connections";
+import {engineFamily, getManagedConnection, managedConnections, type ManagedConnection} from "./managed-connections";
 import {connectionEnv, serverToolEnv} from "./managed-tools";
 import {backupEnv, dbraftBinary} from "./managed-worker";
 import {RequestError} from "./request-error";
@@ -120,7 +120,7 @@ function migrationConnections(body: Record<string, unknown>, source: ManagedConn
     const url = new URL(connection.url);
     return [url.hostname.toLowerCase(), url.port || "5432", decodeURIComponent(url.pathname)].join("\0");
   };
-  if ([source, target, scratch].some(connection => connection.provider === "mongo")) {
+  if ([source, target, scratch].some(connection => engineFamily(connection.provider) !== "postgres")) {
     throw new RequestError(400, "Migration requires PostgreSQL connections.");
   }
   if (new Set([source, target, scratch].map(dbIdentity)).size !== 3) {
@@ -157,7 +157,7 @@ function backupArgs(body: Record<string, unknown>, connection: ManagedConnection
     throw new RequestError(400, "Use valid identifiers and schema-qualified tables when including dependencies.");
   }
   if ((mode === "selective" && !objects.length) || (mode === "full" && objects.length) ||
-      (body.dependencies === true && !objects.length) || (source === "mongo" && mode !== "full")) {
+      (body.dependencies === true && !objects.length) || (engineFamily(connection.provider) !== "postgres" && mode !== "full")) {
     throw new RequestError(400, "The selected scope is unavailable for this backup mode.");
   }
   if (source !== "mongo") args.push("-mode", String(mode));
