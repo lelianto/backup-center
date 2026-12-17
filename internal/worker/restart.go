@@ -46,7 +46,7 @@ func (w *Worker) StartRecovery(ctx context.Context, reconcile func(context.Conte
 			if ctx.Err() != nil {
 				return
 			}
-			if record.Status != "running" || !deliveryIDPattern.MatchString(record.ID) {
+			if record.Status != "running" || !recoverableExecution(record) {
 				continue
 			}
 			w.delivery.Store(&record)

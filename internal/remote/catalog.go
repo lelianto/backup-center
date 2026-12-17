@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/storage"
 )
 
 var backupID = regexp.MustCompile("^[A-Za-z0-9_-]{1,100}$")
@@ -30,8 +31,12 @@ func (c Catalog) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	for _, path := range []string{manifest.Path, manifest.Path + ".json"} {
-		if err := exec.CommandContext(ctx, "rclone", "deletefile", "--", path).Run(); err != nil {
+	backend, key, err := archiveLocation(manifest.Path)
+	if err != nil {
+		return err
+	}
+	for _, object := range []string{key, key + ".json"} {
+		if err := backend.Delete(ctx, object); err != nil {
 			return errors.New("remote deletion failed")
 		}
 	}
@@ -136,24 +141,22 @@ func (c Catalog) authenticatedManifest(ctx context.Context, id string) (Manifest
 	if err != nil {
 		return Manifest{}, err
 	}
-	target := backupPath(c.Destination, id+".age")
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "rclone", "cat", "--", target+".json")
-	stdout, err := cmd.StdoutPipe()
+	backend, err := storage.NewRcloneBackend(c.Destination)
 	if err != nil {
 		return Manifest{}, err
 	}
-	if err = cmd.Start(); err != nil {
-		return Manifest{}, err
-	}
-	raw, readErr := io.ReadAll(io.LimitReader(stdout, 65537))
-	if readErr != nil || len(raw) > 65536 {
-		cancel()
-		_ = cmd.Wait()
+	key := id + ".age"
+	target, err := backend.ObjectPath(key)
+	if err != nil {
 		return Manifest{}, ErrUnverified
 	}
-	if err = cmd.Wait(); err != nil {
+	reader, err := backend.Get(ctx, key+".json")
+	if err != nil {
+		return Manifest{}, ErrUnverified
+	}
+	defer reader.Close()
+	raw, err := io.ReadAll(io.LimitReader(reader, storage.MaxManifestBytes+1))
+	if err != nil || len(raw) > storage.MaxManifestBytes {
 		return Manifest{}, ErrUnverified
 	}
 	var m Manifest

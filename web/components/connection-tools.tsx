@@ -44,7 +44,9 @@ export function ConnectionTools({connection, connections}: {connection: ManagedC
     const response = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "x-backup-action": "manage"},
       body: JSON.stringify(payload)});
     if (!response.ok) throw Error((await response.json()).error || "Download failed.");
-    downloadLocalFile(await response.blob(), name);
+    const filename = response.headers.get("content-disposition")?.endsWith('filename="database-with-metadata.zip"') ?
+      name.replace(/\.[^.]+$/, ".zip") : name;
+    downloadLocalFile(await response.blob(), filename);
   }
 
   const extension = connection.provider === "mongo" ? ".archive" : ".dump";

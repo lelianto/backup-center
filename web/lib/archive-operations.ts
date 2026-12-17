@@ -1,6 +1,6 @@
 import {execFile} from "node:child_process";
 import {createReadStream} from "node:fs";
-import {mkdir, readFile, rm, stat, writeFile} from "node:fs/promises";
+import {mkdir, open, readFile, rm, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {Readable} from "node:stream";
 import {promisify} from "node:util";
@@ -54,7 +54,7 @@ export async function localExport(connection: ManagedConnection, dir: string, si
   return file;
 }
 
-async function recoverArchive(connection: ManagedConnection, dir: string, body: Record<string, unknown>, signal: AbortSignal) {
+async function recoverArchive(connection: ManagedConnection, dir: string, body: Record<string, unknown>, signal: AbortSignal, native = false) {
   const {identity, id, manifest} = body;
   if (typeof identity !== "string" || identity.length > 8192 || !identity.split(/\r?\n/).some(line => /^AGE-SECRET-KEY-1[A-Z0-9]{58}$/.test(line))) {
     throw new RequestError(400, "Provide the native age identity file used for this backup.");
@@ -66,7 +66,8 @@ async function recoverArchive(connection: ManagedConnection, dir: string, body: 
   const identityPath = join(dir, "age-identity.txt");
   await writeFile(identityPath, identity, {mode: 0o600, flag: "wx"});
   const path = join(dir, connection.provider === "mongo" ? "recovered.archive" : "recovered.dump");
-  await runTool(dbraftBinary(), ["restore-archive", ...selection, "-identity", identityPath, "-output", path],
+  const format = native ? ["-native", connection.provider === "mongo" ? "mongo" : "postgres"] : [];
+  await runTool(dbraftBinary(), ["restore-archive", ...selection, ...format, "-identity", identityPath, "-output", path],
     await backupEnv(connection, dir), signal, "The archive could not be verified and decrypted.");
   return path;
 }
@@ -115,7 +116,7 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
       const checkEmpty = () => runTool("mongosh", ["--nodb", "--norc", "--quiet", "--file", probe], env, signal,
         "MongoDB restore destination must be reachable and empty.");
       await checkEmpty();
-      const path = await recoverArchive(connection, dir, body, signal);
+      const path = await recoverArchive(connection, dir, body, signal, true);
       await checkEmpty();
       const from = databaseName(connection) + ".*";
       await runTool("mongorestore", ["--config", configuration, "--archive=" + path, "--gzip", "--stopOnError", "--nsInclude", from,
@@ -127,7 +128,7 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
           "Restore destination could not be inspected.") !== "1") throw new RequestError(409, "The restore database must be empty.");
       };
       await checkEmpty();
-      const path = await recoverArchive(connection, dir, body, signal);
+      const path = await recoverArchive(connection, dir, body, signal, true);
       await checkEmpty();
       await runTool("pg_restore", ["--no-password", "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges",
         "--dbname", targetName, path], env, signal, "PostgreSQL restore failed and its transaction was rolled back.");
@@ -138,10 +139,20 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
 }
 
 export async function streamLocalArchive(path: string, dir: string) {
-  const info = await stat(path);
+  const file = await open(path);
+  const header = Buffer.alloc(4);
+  let size: number;
+  try {
+    await file.read(header, 0, header.length, 0);
+    size = (await file.stat()).size;
+  } finally {
+    await file.close();
+  }
+  const filename = header.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) ? "database-with-metadata.zip" :
+    path.endsWith(".archive") ? "database.archive" : "database.dump";
   const stream = createReadStream(path);
   stream.once("close", () => {void rm(dir, {recursive: true, force: true}).catch(() => {});});
   return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {headers: {"Content-Type": "application/octet-stream",
-    "Content-Disposition": `attachment; filename="${path.endsWith(".archive") ? "database.archive" : "database.dump"}"`,
-    "Content-Length": String(info.size), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}});
+    "Content-Disposition": `attachment; filename="${filename}"`,
+    "Content-Length": String(size), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}});
 }

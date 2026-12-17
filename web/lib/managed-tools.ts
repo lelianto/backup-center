@@ -15,7 +15,7 @@ export function serverToolEnv(): NodeJS.ProcessEnv {
   return {PATH, TMPDIR, HOME, LANG, NODE_ENV};
 }
 
-export async function connectionEnv(connection: ConnectionSettings, dir: string): Promise<NodeJS.ProcessEnv> {
+export async function connectionEnv(connection: ConnectionSettings, dir: string, scratch = false): Promise<NodeJS.ProcessEnv> {
   const url = new URL(connection.url);
   const env = serverToolEnv();
   const caFile = join(dir, "db-ca.pem");
@@ -36,7 +36,7 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string)
   const password = decodeURIComponent(url.password);
   if ([host, database, user].includes("*")) throw new RequestError(400, "Wildcards are unavailable in database credentials.");
   const passFile = join(dir, "pgpass");
-  const line = [host, port, database, user, password].map(value => value.replace(/[\\:]/g, "\\$&")).join(":");
+  const line = [host, port, scratch ? "*" : database, user, password].map(value => value.replace(/[\\:]/g, "\\$&")).join(":");
   await writeFile(passFile, line + "\n", {mode: 0o600, flag: "wx"});
   return {...env, PGHOST: host, PGPORT: port, PGUSER: user, PGDATABASE: database, PGPASSFILE: passFile,
     PGSSLROOTCERT: root, PGSSLMODE: "verify-full", PGCONNECT_TIMEOUT: "10", PGGSSENCMODE: "disable",

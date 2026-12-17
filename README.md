@@ -40,6 +40,16 @@ The command prints the path, size, and SHA-256 of the new file as JSON. Pick a n
 
 Recover each archive with a compatible database engine. Moving data between database engines requires a separate migration. Other engines currently require their own backup and restore tooling. [Live restore results for SQLite, MySQL, and MariaDB](docs/validation.md#uji-live-otomatis)
 
+## Plan 1 and Plan 2 validation
+
+| Plan | Workflows exercised with synthetic data |
+| --- | --- |
+| Plan 1 — Backup and recovery | PostgreSQL selective export with dependency checks, encrypted backup to a local rclone remote, restore into an empty PostgreSQL database, and cron and interval backups restored from that remote. The drills also cover Supabase and Neon metadata via mock HTTP APIs and MongoDB metadata plus native restore using a local MongoDB instance. |
+| Plan 2 — PostgreSQL migration | Export and verification, masking in scratch databases, transactional restore and reconciliation, resume after interruption, and libpq service-file cutover and rollback. Regression cases cover cascade and trigger side effects during masking and changed view definitions before rollback. |
+
+Live Neon and Supabase PostgreSQL were also tested with synthetic data for selective backup, restore, checkpoint resume, and libpq cutover and rollback. See the [validation report](docs/validation-plan-1-2.md) for commands, versions, assertions, and coverage limits. See the [PostgreSQL migration guide](docs/postgresql-migration.md) for target and cutover requirements.
+
+
 ## Run the dashboard locally
 
 Install Node 22.13 or later and the backup tools for the databases you want to connect. From the repository root, build the worker and create private dashboard state. Use the same managed key on later runs to read saved connections.
@@ -73,7 +83,11 @@ From an empty dashboard, choose **Start setup**. The **Backup setup guide** in *
 | **Backup storage** | Connect Google Drive through OAuth, configure S3-compatible storage, or select an existing rclone remote. Enter an age recipient or generate an age identity and download it for safekeeping. |
 | **Overview and Schedules** | See the selected connection's destination and the combined size of its encrypted archives and manifests. Provider or disk quota appears separately when available. Run a backup with an optional execution ID and timeout. Connect a scoped SendMQ key, create a paused schedule, run a trial, activate after the worker succeeds, pause, or cancel. |
 | **Backup tools and Recovery** | Check the configuration, download a database dump, copy an existing dump entirely in the browser, verify a recovery point or local manifest, download a decrypted dump, or restore into a separate empty managed database. |
+| **Backup** | Choose a provider and use its saved source and destination for an encrypted backup. Choose full or selective PostgreSQL scope and follow progress through export, upload, and verification. |
+| **Migration** | Choose a source provider and use three saved PostgreSQL connections for source, empty target, and isolated scratch. Upload a masking policy, monitor reconciliation, resume a checkpoint, and confirm libpq cutover or rollback. |
 | **Retention and alerts** | Set a retention policy, preview eligible backups, and explicitly confirm deletion. Configure and test an HTTPS webhook for failures, stalled workers, and overdue scheduled backups. |
+
+In Backup, hosted connections and MongoDB offer provider metadata when configured. In Schedules, choose a managed connection to configure the local worker with cron or an interval and inspect recent backup runs. [Metadata and worker schedule setup](docs/dashboard.md#backup-metadata-and-worker-schedules)
 
 Managed connection credentials are encrypted at rest. Each managed connection uses a loopback-only worker and a dedicated storage prefix. Keep the dashboard and worker management routes private. Use the delivery-only proxy for SendMQ and keep its delivery credential separate from management access. Never commit a database URL containing a password, a dump, OAuth tokens, or an encryption key. [Worker isolation](docs/isolation.md) · [Managed SendMQ proxy](deploy/managed-trigger.caddy)
 

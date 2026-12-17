@@ -12,6 +12,7 @@ import (
 	"github.com/lelianto/dbraft/internal/mysql"
 	"github.com/lelianto/dbraft/internal/postgres"
 	"github.com/lelianto/dbraft/internal/remote"
+	"github.com/lelianto/dbraft/internal/scheduler"
 	"github.com/lelianto/dbraft/internal/sqlite"
 	"github.com/lelianto/dbraft/internal/worker"
 	"io"
@@ -75,8 +76,23 @@ func run() error {
 	if mode == "serve" {
 		return serve()
 	}
+	if mode == "check-schedule" {
+		return checkSchedule(os.Args[2:])
+	}
 	if mode == "verify" || mode == "restore-archive" {
 		return runRecovery(mode)
+	}
+	if mode == "restore" {
+		return runRestore(os.Args[2:])
+	}
+	if mode == "migrate" {
+		return runMigrate(os.Args[2:])
+	}
+	if mode == "migrate-route" || mode == "migrate-cutover" || mode == "migrate-rollback" {
+		return runMigrationRoute(mode, os.Args[2:])
+	}
+	if isRoadmapCommand(mode) {
+		return runRoadmapCommand(mode, os.Args[2:], os.Stdout)
 	}
 	if strings.HasPrefix(mode, "remote-") && validSource(strings.TrimPrefix(mode, "remote-")) {
 		return runRemote(mode)
@@ -87,6 +103,7 @@ func run() error {
 	fs := flag.NewFlagSet(mode, flag.ContinueOnError)
 	in := fs.String("input", "", "existing local export")
 	out := fs.String("output", "", "new local backup file")
+	dumpOptions := registerDumpFlags(fs, isPostgresSource(mode))
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
 	}
@@ -95,7 +112,11 @@ func run() error {
 	}
 	var src backup.Source = input{*in}
 	if mode != "import" {
-		src = databaseSource(mode)
+		var err error
+		src, err = databaseSourceWithDump(mode, *dumpOptions)
+		if err != nil {
+			return err
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -146,16 +167,26 @@ func printBackup(result backup.Result) error {
 func runRemote(mode string) error {
 	fs := flag.NewFlagSet(mode, flag.ContinueOnError)
 	name := fs.String("name", "", "unique encrypted backup name ending in .age")
+	metadata := fs.String("metadata", "", "include provider inventory in an encrypted ZIP: supabase, neon, or mongodb")
+	dumpOptions := registerDumpFlags(fs, isPostgresSource(mode))
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
 	}
 	if *name == "" || fs.NArg() != 0 {
 		return fmt.Errorf("use -name with a unique .age filename; run dbraft %s -h", mode)
 	}
+	src, err := databaseSourceWithDump(mode, *dumpOptions)
+	if err != nil {
+		return err
+	}
+	src, err = withProviderMetadata(src, mode, *metadata)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	progress("Exporting and encrypting %s.\n", mode)
-	result, err := remote.Run(ctx, databaseSource(mode), config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), *name)
+	result, err := remote.Run(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), *name)
 	if err != nil {
 		return err
 	}
@@ -168,8 +199,10 @@ func runRecovery(mode string) error {
 	identity := fs.String("identity", "", "age identity file")
 	output := fs.String("output", "", "new local dump")
 	var id string
+	var native string
 	if mode == "restore-archive" {
 		fs.StringVar(&id, "id", "", "backup ID in DBRAFT_REMOTE, without .age")
+		fs.StringVar(&native, "native", "", "recover only the database archive: postgres or mongo")
 	}
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
@@ -182,32 +215,49 @@ func runRecovery(mode string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if id != "" {
-		catalog := remote.Catalog{Destination: config.Env("REMOTE")}
-		r, err := catalog.Restore(ctx, id, *identity, *output)
+	if mode == "verify" {
+		m, err := remote.LoadManifest(*manifest)
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(r)
-	}
-	m, err := remote.LoadManifest(*manifest)
-	if err != nil {
-		return err
-	}
-	if mode == "verify" {
 		return remote.Verify(ctx, m)
 	}
-	r, err := remote.RestoreArchive(ctx, m, *identity, *output)
+	if native != "" && native != "postgres" && native != "mongo" {
+		return errors.New("-native must be postgres or mongo")
+	}
+	var r backup.Result
+	var err error
+	if native == "" {
+		r, err = recoverArchive(ctx, id, *manifest, *identity, *output)
+	} else {
+		r, err = recoverNativeArchive(ctx, id, *manifest, *identity, *output, native)
+	}
 	if err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(r)
 }
 
+func recoverArchive(ctx context.Context, id, manifest, identity, output string) (backup.Result, error) {
+	if id != "" {
+		catalog := remote.Catalog{Destination: config.Env("REMOTE")}
+		return catalog.Restore(ctx, id, identity, output)
+	}
+	m, err := remote.LoadManifest(manifest)
+	if err != nil {
+		return backup.Result{}, err
+	}
+	return remote.RestoreArchive(ctx, m, identity, output)
+}
+
 func serve() error {
 	source := config.Env("SOURCE")
 	if !validSource(source) {
 		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
+	}
+	schedule, err := scheduler.Parse(config.Env("SCHEDULE_CRON"), config.Env("SCHEDULE_INTERVAL"), config.Env("SCHEDULE_TIMEZONE"))
+	if err != nil {
+		return err
 	}
 	stateDir := config.Env("STATE_DIR")
 	lock, err := worker.LockStateDirectory(stateDir)
@@ -216,7 +266,7 @@ func serve() error {
 	}
 	defer lock.Close()
 	catalog := remote.Catalog{Destination: config.Env("REMOTE")}
-	ctx, stop := context.WithCancel(context.Background())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	w, err := worker.NewWithContext(ctx, config.Env("WORKER_TOKEN"), stateDir, func(ctx context.Context, id string, beforeUpload func() error) error {
 		_, e := remote.RunWithUploadCheck(ctx, databaseSource(config.Env("SOURCE")), config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), id+".age", beforeUpload)
@@ -262,23 +312,40 @@ func serve() error {
 		stop()
 		return err
 	}
+	scheduledDone := make(chan struct{})
+	go func() {
+		defer close(scheduledDone)
+		if schedule == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+			schedule.Run(ctx, w.RunScheduled)
+		}
+	}()
 	defer func() {
 		stop()
+		<-scheduledDone
 		<-done
 		w.Wait()
+	}()
+	go func() {
+		<-ctx.Done()
+		_ = srv.Close()
 	}()
 	if supervised {
 		go func() {
 			_, _ = io.Copy(io.Discard, os.Stdin)
 			stop()
-			_ = srv.Close()
 		}()
 		if _, err := fmt.Fprintln(os.Stdout, listener.Addr()); err != nil {
 			return err
 		}
 	}
 	err = srv.Serve(listener)
-	if supervised && errors.Is(err, http.ErrServerClosed) {
+	if ctx.Err() != nil && errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err

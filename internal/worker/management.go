@@ -138,7 +138,7 @@ func (w *Worker) serveBackupFreshness(ctx context.Context, rw http.ResponseWrite
 	now := time.Now()
 	var latest Record
 	for _, record := range records {
-		if record.Status == "succeeded" && deliveryIDPattern.MatchString(record.ID) &&
+		if record.Status == "succeeded" && recoverableExecution(record) &&
 			!record.Finished.Before(record.Started) && !record.Finished.After(now) &&
 			record.Started.After(latest.Started) {
 			latest = record

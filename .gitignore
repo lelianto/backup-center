@@ -4,6 +4,7 @@
 *.dump
 *.sql
 !tests/live/*.sql
+!internal/postgres/dependencies.sql
 *.age
 .pgpass
 *.pgpass
@@ -19,3 +20,4 @@ rclone.conf
 identity.txt
 *-identity.txt
 client_secret*.json
+__pycache__/

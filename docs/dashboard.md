@@ -4,6 +4,8 @@ For a step-by-step walkthrough, see [Panduan koneksi database dan Google Drive](
 
 Use Node 22.13 or later. From `web`, run `npm ci` and `npm run dev`. Set `DBRAFT_DASHBOARD_PASSWORD` to a random ASCII secret of at least 32 characters and `DBRAFT_DASHBOARD_ORIGIN` to the exact HTTPS origin in deployment. Use HTTPS and restrict access to the dashboard. Sign in with the username `admin`.
 
+Set `DBRAFT_PUBLIC_LANDING=1` to serve the open-source project landing page at `/`. The dashboard moves to `/dashboard` and keeps its authentication requirement. With a Google sign-in gateway, allow visitors to reach the landing page, its wordmark, and Next.js static assets. Require a Google operator session on `/dashboard` and the dashboard APIs, then forward the application credential over the private upstream connection.
+
 Use the database picker to select a worker. The dashboard shows execution history and storage quota, manages SendMQ schedules and retention policy, and verifies backup recovery points. Select a schedule to edit, test, pause, resume, or cancel it. The dashboard checks that the trial reached `succeeded` on the worker before resuming a known trial.
 
 ## Enable managed connections
@@ -32,3 +34,27 @@ Set `DBRAFT_MANAGEMENT_STATE_DIR` to a private persistent directory. Create a de
 For a managed connection backed by Google Drive, **Open in Google Drive** appears in **Backup storage** and **Recovery** when the folder can be resolved. It opens the existing folder in a new tab and uses your Google account's existing access.
 
 The [management API](management.md) describes existing worker integrations.
+
+## Saved connections
+
+Each provider card shows how many connections are saved for that provider. **Connect** adds a connection and increments that provider's count after the server saves it. In **Saved connections**, choose **Manage** to edit credentials or configure encrypted backup storage. Adding another destination creates a separate saved entry for that database. The count reflects saved connections, including entries that still need a backup destination.
+
+For the Supabase Session pooler, use the project connection string on port 5432 and the project's database password. If the system trust store does not recognize the Supabase CA, download the certificate from **Database → Settings → SSL configuration** and paste its PEM contents into **CA certificate** before testing and saving.
+
+## Backup and migration runs
+
+Choose a source provider in **Backup** or **Migration** to filter the source picker and run history. Migration can still use a compatible PostgreSQL connection from another provider as its target or scratch.
+
+**Backup** uses the selected saved connection and its existing encrypted destination. Select the dump scope for PostgreSQL, then monitor export, upload, and verification in Run status. A successful run shows the backup ID and links to Recovery. Open **Schedules** for native worker schedules and SendMQ delivery settings.
+
+**Migration** uses separate saved PostgreSQL connections for the source, an existing empty target, and an isolated scratch maintenance database. The scratch role needs CREATEDB. Upload the JSON masking policy described in the [migration guide](postgresql-migration.md). The dashboard records the stages and can resume a saved checkpoint. Changing a saved connection blocks resume and routing for that run.
+
+After reconciliation, initialize the libpq service file on the source and configure clients to read that file. Cutover and rollback require confirmation that writers and pools are stopped on both databases. DBRaft checks the migration marker and drift before switching the route. Applications reconnect to pick up the active endpoint.
+
+Run the dashboard as one self-hosted server with the Plan 1–2 DBRaft binary and its database tools installed. Keep the management state directory on a persistent private volume. It contains run state, masking policies, checkpoints, and private libpq password and certificate files referenced by the service file. Interrupted preparation can leave an unmasked export or scratch database. Follow the scratch and checkpoint handling in the [migration guide](postgresql-migration.md).
+
+## Backup metadata and worker schedules
+
+Select a saved connection in **Backup** to include provider metadata. MongoDB metadata uses the saved database connection. Set `DBRAFT_SUPABASE_API_TOKEN` for Supabase. DBRaft derives the project reference from the saved direct or pooler connection. Set `DBRAFT_NEON_API_KEY` and `DBRAFT_NEON_PROJECT_ID` for Neon, then check that the configured project displayed in Backup matches the selected connection. Keep hosted API credentials on the dashboard host. Recovery downloads the full ZIP package and extracts the native archive when restoring to an empty database.
+
+In **Schedules**, select a managed connection with encrypted backup storage. Choose **Interval** with a Go duration of at least one second, such as `30m`, or **Cron** with an IANA timezone and a five-field expression such as `0 2 * * *`. Six fields are supported with seconds first. Cron follows its timezone and interval timing starts when the worker starts. The dashboard host resumes saved schedules on startup and keeps recent runs available for recovery. Worker schedules run full backups and have their own settings alongside SendMQ delivery.

@@ -26,6 +26,7 @@ type Record struct {
 	Finished    time.Time
 	UploadState string     `json:",omitempty"`
 	Deadline    *time.Time `json:",omitempty"`
+	Trigger     string     `json:",omitempty"`
 }
 type backupRunner func(context.Context, string, func() error) error
 
@@ -104,7 +105,7 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		sum := sha256.Sum256([]byte(delivery))
 		id = "smq-" + hex.EncodeToString(sum[:])
 	}
-	if r.Method == http.MethodPost && len(deliveries) == 0 && deliveryIDPattern.MatchString(id) {
+	if r.Method == http.MethodPost && len(deliveries) == 0 && (deliveryIDPattern.MatchString(id) || scheduledIDPattern.MatchString(id)) {
 		http.Error(rw, "reserved execution ID", 400)
 		return
 	}
@@ -213,7 +214,7 @@ func (w *Worker) finish(ctx context.Context, rec Record, path string, run backup
 		return saveRecord(w.dir, path, rec, false)
 	}
 	if err := run(ctx, rec.ID, beforeUpload); err != nil {
-		if w.context.Err() != nil && deliveryIDPattern.MatchString(rec.ID) {
+		if w.context.Err() != nil && recoverableExecution(rec) {
 			return rec, w.context.Err()
 		}
 		rec.Status = "failed"

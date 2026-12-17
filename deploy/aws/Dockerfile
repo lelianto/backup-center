@@ -2,9 +2,10 @@
 #   docker build -f deploy/aws/Dockerfile -t dbraft-worker .
 FROM golang:1.23-bookworm AS build
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
+COPY pkg ./pkg
 RUN CGO_ENABLED=0 go build -trimpath -o /out/dbraft ./cmd/dbraft
 
 FROM debian:bookworm-slim
