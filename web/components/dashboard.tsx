@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import {Database, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck, Sun} from "lucide-react";
+import {Database, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck, Sun} from "lucide-react";
 import {toast, Toaster} from "sonner";
 import {Management} from "./management";
 import {Recovery} from "./recovery";
@@ -113,7 +113,7 @@ function BackupExecution({database, open, onOpenChange, onRun}: {
   </Modal>;
 }
 
-export default function Dashboard() {
+export default function Dashboard({googleSignOut = false}: {googleSignOut?: boolean}) {
   const [theme, setTheme] = useState<Theme>("system");
   const [collapsed, setCollapsed] = useState(false);
   const [connections, setConnections] = useState<DatabaseOption[]>([]);
@@ -222,6 +222,10 @@ export default function Dashboard() {
           </div>}
           <Picker value={theme} onChange={changeTheme} label="Color theme" placeholder="Color theme" options={[...themes]}
             icon={<ThemeIcon size={16} aria-hidden="true" className="shrink-0 text-raft-muted"/>} compact/>
+          {googleSignOut && <a href="/oauth2/sign_out?rd=/" aria-label="Log out" title="Log out"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-md px-2 text-sm text-raft-muted hover:bg-raft-panel">
+            <LogOut size={17} aria-hidden="true"/><span className="hidden sm:inline">Log out</span>
+          </a>}
         </div>
       </header>
       <main id="main-content" className="dashboard-main" tabIndex={-1}>
