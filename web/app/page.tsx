@@ -2,12 +2,13 @@
 
 import {useCallback, useEffect, useRef, useState} from "react";
 import Image from "next/image";
-import {ArchiveRestore, CalendarClock, Database, LayoutGrid, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plug, Plus, ShieldCheck, Sun} from "lucide-react";
+import {ArchiveRestore, CalendarClock, Database, LayoutGrid, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plug, Plus, ShieldCheck, Sun, Terminal} from "lucide-react";
 import {toast, Toaster} from "sonner";
 import {Management} from "../components/management";
 import {Recovery} from "../components/recovery";
 import {Schedules} from "../components/schedules";
 import {Connections} from "../components/connections";
+import {PostgresWorkflows} from "../components/postgres-workflows";
 import {DashboardEmptyState} from "../components/dashboard-empty-state";
 import {Card} from "../components/ui/card";
 import {Modal, Picker} from "../components/ui/controls";
@@ -20,6 +21,7 @@ const views = {
   connections: {label: "Connections", title: "Database connections", description: "See which databases are supported and where each connection backs up.", icon: Plug},
   schedules: {label: "Schedules", title: "Backup schedules", description: "Manage and test automated backups through SendMQ.", icon: CalendarClock},
   recovery: {label: "Recovery", title: "Recovery", description: "Verify encrypted backups and prepare them for offline recovery.", icon: ArchiveRestore},
+  workflows: {label: "PostgreSQL workflows", title: "PostgreSQL workflows", description: "Prepare backup, recovery, and migration commands for your DBRaft host.", icon: Terminal},
   retention: {label: "Retention", title: "Retention policy", description: "Set how many verified backups to keep and preview the effect of your policy.", icon: ShieldCheck},
 } as const;
 type View = keyof typeof views;
@@ -226,12 +228,13 @@ export default function Page() {
           </button>}
         </header>
         {view === "connections" && <Connections database={database} onConnect={selectConnection}/>}
-        {view !== "connections" && !database && (inventoryLoaded && connections.length === 0 ?
+        {view === "workflows" && <PostgresWorkflows/>}
+        {view !== "connections" && view !== "workflows" && !database && (inventoryLoaded && connections.length === 0 ?
           <Card><DashboardEmptyState title="Connect your first database"
             description="Test a database connection, choose where to keep encrypted backups, and verify your first recovery point.">
             <a className={primaryButton} href="#connections">Start setup</a>
           </DashboardEmptyState></Card> : <p className="notice" role="status">{status || "Select a database to continue."}</p>)}
-        {view !== "connections" && database && <div key={database}>
+        {view !== "connections" && view !== "workflows" && database && <div key={database}>
           {view === "overview" && <Management database={database} view="overview" historyVersion={historyVersion}/>}
           {view === "schedules" && <Schedules database={database}/>}
           {view === "recovery" && <Recovery database={database}/>}
