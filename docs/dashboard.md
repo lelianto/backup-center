@@ -4,6 +4,8 @@ For a step-by-step walkthrough, see [Panduan koneksi database dan Google Drive](
 
 Use Node 22.13 or later. From `web`, run `npm ci` and `npm run dev`. Set `DBRAFT_DASHBOARD_PASSWORD` to a random ASCII secret of at least 32 characters and `DBRAFT_DASHBOARD_ORIGIN` to the exact HTTPS origin in deployment. Use HTTPS and restrict access to the dashboard. Sign in with the username `admin`.
 
+Set `DBRAFT_PUBLIC_LANDING=1` to serve the open-source project landing page at `/`. The dashboard moves to `/dashboard` and keeps its authentication requirement. With a Google sign-in gateway, allow visitors to reach the landing page, its wordmark, and Next.js static assets. Require a Google operator session on `/dashboard` and the dashboard APIs, then forward the application credential over the private upstream connection.
+
 Use the database picker to select a worker. The dashboard shows execution history and storage quota, manages SendMQ schedules and retention policy, and verifies backup recovery points. Select a schedule to edit, test, pause, resume, or cancel it. The dashboard checks that the trial reached `succeeded` on the worker before resuming a known trial.
 
 ## Enable managed connections
