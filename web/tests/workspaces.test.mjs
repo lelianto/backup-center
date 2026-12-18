@@ -75,7 +75,9 @@ globalThis.fetch = (url, options) => String(url) === "https://www.googleapis.com
     assert.match(response.headers.get("cache-control"), /no-store/);
     return response.json();
   };
-  assert.deepEqual((await read(a)).workers, []);
+  const readA = await read(a);
+  assert.deepEqual(readA.workers, []);
+  assert.deepEqual(readA.capabilities, {googleWorkspaces: true, sendmq: false, alerts: false, sqlite: false});
   assert.deepEqual((await read(b)).connections, []);
   const create = async (token, name) => {
     const r = await request("/api/connections", token, {action:"create", provider:"postgres", name,
@@ -87,14 +89,32 @@ globalThis.fetch = (url, options) => String(url) === "https://www.googleapis.com
   assert.deepEqual((await read(a)).connections.map(x => x.id), [alice]);
   assert.deepEqual((await read(b)).connections.map(x => x.id), [bob]);
   assert.equal((await readdir(join(state, "workspaces"))).length, 2);
-  for (const [token, foreign] of [[a, bob], [b, alice]]) {
+  for (const [token, foreign, name] of [[a, bob, "Bob database"], [b, alice, "Alice database"]]) {
     assert.equal((await request("/api/connections", token, {action:"duplicate", id:foreign, name:"Copy"})).status, 404);
+    assert.equal((await request("/api/connections", token, {action:"delete", id:foreign, confirmation:name})).status, 404);
     assert.equal((await request("/api/connections/native-schedule?database=" + foreign, token)).status, 404);
     assert.equal((await request("/api/connections/operations?database=" + foreign, token, {action:"restore"})).status, 404);
     assert.equal((await request("/api/connections/storage?database=" + foreign, token)).status, 404);
     assert.equal((await request("/api/manage?database=" + foreign, token)).status, 404);
+    assert.equal((await request("/api/tools", token, {action:"iac", database:foreign, format:"terraform"})).status, 404);
   }
+  const delAlice = await request("/api/connections", a, {action:"delete", id:alice, confirmation:"Alice database"});
+  assert.equal(delAlice.status, 200, await delAlice.clone().text());
+  assert.deepEqual((await read(a)).connections, []);
+  assert.deepEqual((await read(b)).connections.map(x => x.id), [bob]);
+  const auditA = await (await request("/api/manage?view=audit", a)).json();
+  const auditB = await (await request("/api/manage?view=audit", b)).json();
+  assert.ok(auditA.items.some(e => e.action === "connection.delete" && e.resource === alice));
+  assert.equal(auditA.items.some(e => e.resource === bob), false);
+  assert.ok(auditB.items.some(e => e.action === "connection.create" && e.resource === bob));
+  assert.equal(auditB.items.some(e => e.resource === alice), false);
   const local = await request("/api/connections", a, {action:"test", name:"Private database", provider:"postgres",
     connectionURL:"postgresql://synthetic:fixture@127.0.0.1/demo"});
   assert.equal(local.status, 400);
+  const localMysql = await request("/api/connections", a, {action:"test", name:"Private MySQL", provider:"mysql",
+    connectionURL:"mysql://synthetic:fixture@127.0.0.1:3306/demo"});
+  assert.equal(localMysql.status, 400);
+  const sqliteBlocked = await request("/api/connections", a, {action:"create", name:"Host SQLite", provider:"sqlite",
+    connectionURL:"sqlite:///etc/passwd"});
+  assert.equal(sqliteBlocked.status, 400);
 });

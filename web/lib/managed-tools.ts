@@ -17,9 +17,17 @@ export function serverToolEnv(): NodeJS.ProcessEnv {
   return {PATH, TMPDIR, HOME, LANG, NODE_ENV};
 }
 
+function mysqlIniValue(value: string) {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
 export async function connectionEnv(connection: ConnectionSettings, dir: string, scratch = false): Promise<NodeJS.ProcessEnv> {
   const url = new URL(connection.url);
   const env = serverToolEnv();
+  if (connection.provider === "sqlite") {
+    if (googleWorkspaces()) throw new RequestError(400, "SQLite host files are unavailable in personal Google workspaces.");
+    return {...env, DBRAFT_SQLITE_PATH: decodeURIComponent(url.pathname)};
+  }
   const caFile = join(dir, "db-ca.pem");
   if (googleWorkspaces() && connection.provider === "mongo" &&
       (url.protocol !== "mongodb+srv:" || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.mongodb\.net$/.test(url.hostname) || connection.ca)) {
@@ -34,9 +42,30 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string,
   }
   const root = connection.ca ? caFile : dbraftEnv("POSTGRES_CA_FILE") ||
     ["/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem"].find(path => existsSync(path));
-  if (!root) throw new RequestError(503, "The worker has no PostgreSQL trust store. Upload the database CA certificate.");
+  if (!root) throw new RequestError(503, "The worker has no TLS trust store. Upload the database CA certificate.");
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const hostAddress = googleWorkspaces() ? await workspacePostgresAddress(host) : undefined;
+  if (connection.provider === "mysql" || connection.provider === "mariadb") {
+    const port = url.port || "3306";
+    const database = decodeURIComponent(url.pathname.slice(1));
+    const user = decodeURIComponent(url.username);
+    const password = decodeURIComponent(url.password);
+    const cnfPath = join(dir, "mysql.cnf");
+    const tlsLines = connection.provider === "mariadb"
+      ? ["ssl=1", "ssl-verify-server-cert=1", `ssl-ca=${mysqlIniValue(root)}`]
+      : ["ssl-mode=VERIFY_IDENTITY", `ssl-ca=${mysqlIniValue(root)}`];
+    const lines = [
+      "[client]",
+      `host=${mysqlIniValue(host)}`,
+      `port=${port}`,
+      `user=${mysqlIniValue(user)}`,
+      `password=${mysqlIniValue(password)}`,
+      "connect-timeout=10",
+      ...tlsLines,
+    ];
+    await writeFile(cnfPath, lines.join("\n") + "\n", {mode: 0o600, flag: "wx"});
+    return {...env, DBRAFT_MYSQL_CONFIG: cnfPath, DBRAFT_MYSQL_DATABASE: database};
+  }
   const port = url.port || "5432";
   const database = decodeURIComponent(url.pathname.slice(1));
   const user = decodeURIComponent(url.username);
@@ -50,12 +79,36 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string,
     PGCHANNELBINDING: url.searchParams.get("channel_binding") || undefined};
 }
 
+export async function runMysqlClient(provider: "mysql" | "mariadb", args: string[], opts: {env: NodeJS.ProcessEnv; signal: AbortSignal; maxBuffer: number}) {
+  const order = provider === "mariadb" ? ["mariadb", "mysql"] : ["mysql", "mariadb"];
+  let lastMissing: unknown;
+  for (const bin of order) {
+    try {
+      return await exec(bin, args, opts);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        lastMissing = error;
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw lastMissing;
+}
+
 export async function testConnection(connection: ConnectionSettings, signal: AbortSignal) {
   const dir = await mkdtemp(join(tmpdir(), "dbraft-check-"));
   try {
     const env = await connectionEnv(connection, dir);
     const opts = {env, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), maxBuffer: 32_768};
-    if (connection.provider === "mongo") {
+    if (connection.provider === "sqlite") {
+      const {stdout} = await exec("sqlite3", ["-batch", "-bail", "-readonly", "-cmd", ".timeout 5000", env.DBRAFT_SQLITE_PATH!, "PRAGMA integrity_check;"], opts);
+      if (stdout.trim() !== "ok") throw Error("SQLite integrity check failed");
+    } else if (connection.provider === "mysql" || connection.provider === "mariadb") {
+      await runMysqlClient(connection.provider, [
+        `--defaults-file=${env.DBRAFT_MYSQL_CONFIG!}`, "--batch", "--skip-column-names", "--execute=SELECT 1", env.DBRAFT_MYSQL_DATABASE!,
+      ], opts);
+    } else if (connection.provider === "mongo") {
       const script = join(dir, "ping.js");
       const {uri} = JSON.parse(await readFile(join(dir, "mongo.yml"), "utf8"));
       await writeFile(script, `if (new Mongo(${JSON.stringify(uri)}).getDB('admin').runCommand({ping: 1}).ok !== 1) quit(1);`, {mode: 0o600});

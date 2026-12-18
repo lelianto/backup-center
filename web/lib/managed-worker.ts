@@ -47,10 +47,23 @@ export async function backupEnv(connection: ManagedConnection, dir: string) {
   const storage = connection.storage;
   if (!storage) throw new RequestError(409, "Set up a backup destination for this connection first.");
   const env = {...await storageEnv(storage, dir), ...await connectionEnv(connection, dir)};
+  const sourceName = connection.provider === "neon" ? "postgres" : connection.provider;
+  if (connection.manifestKeyring) {
+    const keyFiles: Record<string, string> = {};
+    for (const [keyID, keyB64] of Object.entries(connection.manifestKeyring.keys)) {
+      const fileName = `manifest-${keyID}.key`;
+      await writeFile(join(dir, fileName), Buffer.from(keyB64, "base64"), {mode: 0o600, flag: "wx"});
+      keyFiles[keyID] = fileName;
+    }
+    const keyringPath = join(dir, "manifest-keyring.json");
+    await writeFile(keyringPath, JSON.stringify({active: connection.manifestKeyring.active, keys: keyFiles}), {mode: 0o600, flag: "wx"});
+    return {...env, DBRAFT_SOURCE: sourceName, DBRAFT_REMOTE: storage.destination, DBRAFT_AGE_RECIPIENT: storage.recipient,
+      DBRAFT_MANIFEST_KEYRING_FILE: keyringPath};
+  }
   const manifest = join(dir, "manifest.key");
   await writeFile(manifest, Buffer.from(connection.manifestKey, "base64"), {mode: 0o600, flag: "wx"});
-  return {...env, DBRAFT_SOURCE: connection.provider === "mongo" ? "mongo" : connection.provider === "supabase" ? "supabase" : "postgres",
-    DBRAFT_REMOTE: storage.destination, DBRAFT_AGE_RECIPIENT: storage.recipient, DBRAFT_MANIFEST_KEY_FILE: manifest};
+  return {...env, DBRAFT_SOURCE: sourceName, DBRAFT_REMOTE: storage.destination, DBRAFT_AGE_RECIPIENT: storage.recipient,
+    DBRAFT_MANIFEST_KEY_FILE: manifest};
 }
 
 async function launch(connection: ManagedConnection, slot: Slot): Promise<Running> {
@@ -97,7 +110,7 @@ export async function managedWorkerOrigin(connection: ManagedConnection) {
   if (changing.has(connection.id)) throw new RequestError(409, "The worker configuration is being updated.");
   connection = getManagedConnection(connection.id);
   const current = workers.get(connection.id);
-  const fingerprint = createHash("sha256").update(JSON.stringify([connection.url, connection.ca, connection.storage, connection.nativeSchedule])).digest("hex");
+  const fingerprint = createHash("sha256").update(JSON.stringify([connection.url, connection.ca, connection.storage, connection.nativeSchedule, connection.manifestKeyring])).digest("hex");
   if (current && current.fingerprint === fingerprint) {
     current.revision = Math.max(current.revision, connection.revision);
     return (await current.running).origin;

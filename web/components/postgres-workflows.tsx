@@ -5,7 +5,7 @@ import {ArrowRightLeft, DatabaseBackup, RefreshCw} from "lucide-react";
 import {Card} from "./ui/card";
 import {Modal, Picker} from "./ui/controls";
 import {DashboardEmptyState} from "./dashboard-empty-state";
-import {databaseProviders, SupportedDatabases} from "./connection-directory";
+import {databaseProviders, isPostgresProvider, SupportedDatabases} from "./connection-directory";
 import {dashboardRequest, dangerButton, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
 type Kind = "backup" | "migration";
@@ -51,6 +51,7 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
   const [confirmation, setConfirmation] = useState<"cutover" | "rollback">();
   const [confirmationText, setConfirmationText] = useState("");
   const [quiesced, setQuiesced] = useState(false);
+  const [preflight, setPreflight] = useState<{source: string; target: string; report: Record<string, unknown>}>();
 
   const load = useCallback(async () => {
     try {
@@ -66,7 +67,7 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
     return () => clearInterval(poller);
   }, [load]);
 
-  const connections = inventory?.connections.filter(item => kind === "backup" || item.provider !== "mongo") ?? [];
+  const connections = inventory?.connections.filter(item => kind === "backup" || isPostgresProvider(item.provider)) ?? [];
   const backup = kind === "backup";
   const provider = selectedProvider ?? connections.find(item => item.id === database)?.provider ??
     databaseProviders.find(item => connections.some(connection => connection.provider === item.value))?.value ?? "neon";
@@ -114,7 +115,7 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
     if (!source) return;
     const form = new FormData(event.currentTarget);
     if (backup) {
-      const dumpMode = source.provider === "mongo" ? "full" : mode;
+      const dumpMode = isPostgresProvider(source.provider) ? mode : "full";
       const objects = dumpMode === "full" ? [] :
         String(form.get("objects") ?? "").split(",").map(value => value.trim()).filter(Boolean);
       await submit({kind, source: source.id, mode: dumpMode, selector, objects,
@@ -167,7 +168,7 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
             (source.metadata.project ? `Inventory for ${source.metadata.project} is stored in the encrypted backup.` :
               "Database inventory is stored in the encrypted backup.") : "Provider inventory requires API credentials configured on the DBRaft host."}</p>
         </div>}
-        {backup && source && source.provider !== "mongo" && <>
+        {backup && source && isPostgresProvider(source.provider) && <>
           <div className="grid gap-1.5">
             <label htmlFor="workflow-mode">Dump mode</label>
             <Picker id="workflow-mode" value={mode} placeholder="Select a dump mode" options={backupModes} onChange={setMode}/>
@@ -201,11 +202,32 @@ export function PostgresWorkflows({kind, database, onDatabaseChange}: {
             <input className={field} name="policy" type="file" accept=".json,application/json" required/>
           </label>
         </>}
-        <button type="submit" className={primaryButton + " justify-self-start"}
-          disabled={busy || !source || (backup ? !source.storageReady : !targetAvailable || !scratchAvailable)}>
-          {backup ? <DatabaseBackup size={16} aria-hidden="true"/> : <ArrowRightLeft size={16} aria-hidden="true"/>}
-          {backup ? "Run backup" : "Start migration"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" className={primaryButton}
+            disabled={busy || !source || (backup ? !source.storageReady : !targetAvailable || !scratchAvailable)}>
+            {backup ? <DatabaseBackup size={16} aria-hidden="true"/> : <ArrowRightLeft size={16} aria-hidden="true"/>}
+            {backup ? "Run backup" : "Start migration"}
+          </button>
+          {!backup && source && targetAvailable && <button type="button" className={secondaryButton} disabled={busy} onClick={async () => {
+            setBusy(true);
+            setError("");
+            setPreflight(undefined);
+            try {
+              const result = await dashboardRequest<{source: string; target: string; report: Record<string, unknown>}>("/api/tools", {
+                action: "migrate-check", source: source.id, target,
+              });
+              setPreflight(result);
+            } catch (err) {
+              setError((err as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}>Run compatibility check</button>}
+        </div>
+        {!backup && preflight && <div className="notice space-y-1">
+          <p className="font-semibold">Migration preflight ({preflight.source} → {preflight.target})</p>
+          <pre className="overflow-x-auto text-xs">{JSON.stringify(preflight.report, null, 2)}</pre>
+        </div>}
       </form>
     </Card>}
     {(run || !!providerConnections.length) && <Card className="space-y-4">

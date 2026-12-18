@@ -7,6 +7,7 @@ import {connectionSummary, getManagedConnection, updateManagedConnection} from "
 import {checkOrigin, failure, json, readBody} from "../../../../../lib/management-http";
 import {checkS3Bucket, s3Storage, validateRecipient} from "../../../../../lib/managed-storage";
 import {backupEnv, changeManagedWorker} from "../../../../../lib/managed-worker";
+import {recordAudit} from "../../../../../lib/audit";
 
 export const runtime = "nodejs";
 
@@ -20,6 +21,7 @@ async function postWorkspace(req: NextRequest) {
     dir = await mkdtemp(join(tmpdir(), "dbraft-s3-check-"));
     await checkS3Bucket(storage.destination, req.signal, await backupEnv({...connection, storage}, dir));
     const saved = await changeManagedWorker(connection, () => updateManagedConnection(connection, {storage}));
+    recordAudit("storage.configure_s3", connection.id, storage.destination);
     return json({connection: connectionSummary(saved)});
   } catch (error) {
     return failure(error, "S3 storage could not be configured");

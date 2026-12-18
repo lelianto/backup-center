@@ -4,10 +4,11 @@ import {FormEvent, useEffect, useState} from "react";
 import {Card} from "./ui/card";
 import {Picker} from "./ui/controls";
 import {DriveFolderLink} from "./drive-folder-link";
-import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
+import {dangerButton, dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
 export type ManagedConnectionSummary = {id: string; name: string; provider: string; host: string; database: string;
-  storage?: {destination: string; recipient: string; google: boolean; s3: boolean}; scheduling: boolean};
+  storage?: {destination: string; recipient: string; google: boolean; s3: boolean};
+  manifestKey?: {active: string; keyCount: number}; scheduling: boolean};
 
 export function downloadLocalFile(file: Blob, name: string) {
   const href = URL.createObjectURL(file);
@@ -18,7 +19,7 @@ export function downloadLocalFile(file: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
-export function ConnectionSetup({connection, onUpdate}: {connection: ManagedConnectionSummary; onUpdate: (value: ManagedConnectionSummary) => void}) {
+export function ConnectionSetup({connection, showSendMQ = true, onUpdate}: {connection: ManagedConnectionSummary; showSendMQ?: boolean; onUpdate: (value: ManagedConnectionSummary) => void}) {
   const storageURL = databaseURL("/api/connections/storage", connection.id);
   const scheduleURL = databaseURL("/api/connections/scheduling", connection.id);
   const [remotes, setRemotes] = useState<string[]>([]);
@@ -26,6 +27,10 @@ export function ConnectionSetup({connection, onUpdate}: {connection: ManagedConn
   const [target, setTarget] = useState<string>();
   const [google, setGoogle] = useState(false);
   const [showS3, setShowS3] = useState(false);
+  const [showRotateAge, setShowRotateAge] = useState(false);
+  const [newRecipient, setNewRecipient] = useState("");
+  const [showDetach, setShowDetach] = useState(false);
+  const [detachConfirm, setDetachConfirm] = useState("");
   const [recipient, setRecipient] = useState(connection.storage?.recipient || "");
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
@@ -114,9 +119,66 @@ export function ConnectionSetup({connection, onUpdate}: {connection: ManagedConn
   return <div className="dashboard-stack">
     <Card className="space-y-3 setup-section" id="backup-storage" tabIndex={-1}>
       <h2 className="text-lg font-semibold">Backup storage for {connection.name}</h2>
-      {connection.storage ? <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="break-all">{connection.storage.destination}</p>
-        <DriveFolderLink database={connection.id}/>
+      {connection.storage ? <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="break-all">{connection.storage.destination}</p>
+          <DriveFolderLink database={connection.id}/>
+        </div>
+        <p className="text-sm text-raft-muted break-all">
+          Age recipient: <code>{connection.storage.recipient}</code>
+          {connection.manifestKey ? ` · Manifest signing key: ${connection.manifestKey.active} (${connection.manifestKey.keyCount} ${connection.manifestKey.keyCount === 1 ? "key" : "keys"} in keyring)` : ""}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={secondaryButton} disabled={!!busy} onClick={() => setShowRotateAge(v => !v)}>
+            {showRotateAge ? "Hide age rotation" : "Rotate age recipient"}
+          </button>
+          <button type="button" className={secondaryButton} disabled={!!busy} onClick={() => void action("Rotating manifest signing key…", async () => {
+            const result = await dashboardRequest<{connection: ManagedConnectionSummary}>(storageURL, {action: "rotate-manifest-key"});
+            onUpdate(result.connection);
+            setMessage(`Manifest signing key rotated to ${result.connection.manifestKey?.active}. Existing backups remain verifiable.`);
+          })}>Rotate manifest key</button>
+          <button type="button" className={secondaryButton} disabled={!!busy} onClick={() => {setShowDetach(v => !v); setDetachConfirm("");}}>
+            {showDetach ? "Cancel disconnect" : "Disconnect storage"}
+          </button>
+        </div>
+        {showRotateAge && <form className="dashboard-form grid gap-2" onSubmit={event => {
+          event.preventDefault();
+          void action("Rotating age recipient…", async () => {
+            const result = await dashboardRequest<{connection: ManagedConnectionSummary}>(storageURL, {action: "rotate-recipient", recipient: newRecipient});
+            onUpdate(result.connection);
+            setNewRecipient("");
+            setShowRotateAge(false);
+            setMessage("Age recipient rotated. Keep previous age identities to decrypt older backups.");
+          });
+        }}>
+          <label className="grid gap-1">New public age recipient
+            <input className={field} value={newRecipient} onChange={event => setNewRecipient(event.target.value)} required maxLength={62} disabled={!!busy}/>
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={secondaryButton} disabled={!!busy} onClick={() => void action("Creating new age identity…", async () => {
+              const result = await dashboardRequest<{recipient: string; identity: string}>(storageURL, {action: "generate-identity"});
+              setNewRecipient(result.recipient);
+              downloadLocalFile(new Blob([result.identity], {type: "text/plain"}), connection.id + "-identity-rotated.txt");
+              setMessage("New age identity downloaded. Save it, then confirm rotation.");
+            })}>Generate new age identity</button>
+            <button className={primaryButton} disabled={!!busy || !newRecipient}>Save new recipient</button>
+          </div>
+        </form>}
+        {showDetach && <form className="dashboard-form grid gap-2" onSubmit={event => {
+          event.preventDefault();
+          void action("Disconnecting storage…", async () => {
+            const result = await dashboardRequest<{connection: ManagedConnectionSummary}>(storageURL, {action: "detach", confirmation: detachConfirm});
+            onUpdate(result.connection);
+            setShowDetach(false);
+            setDetachConfirm("");
+            setMessage("Storage disconnected. Existing remote backups were not deleted.");
+          });
+        }}>
+          <label className="grid gap-1">Type <strong>{connection.name}</strong> to disconnect storage and disable worker schedules
+            <input className={field} value={detachConfirm} onChange={event => setDetachConfirm(event.target.value)} required autoComplete="off" disabled={!!busy}/>
+          </label>
+          <button className={dangerButton + " justify-self-start"} disabled={!!busy || detachConfirm !== connection.name}>Confirm disconnect</button>
+        </form>}
       </div> : <form className="dashboard-form grid gap-3" onSubmit={saveStorage}>
         {!!remotes.length && <div className="grid gap-1">
           <label htmlFor="storage-remote">Existing storage</label>
@@ -161,7 +223,7 @@ export function ConnectionSetup({connection, onUpdate}: {connection: ManagedConn
         <button className={primaryButton + " justify-self-start"} disabled={!!busy || !recipient}>Save S3 destination</button>
       </form>}
     </Card>
-    <Card className="space-y-3">
+    {(showSendMQ || !!target) && <Card className="space-y-3">
       <h2 className="text-lg font-semibold">SendMQ</h2>
       {target ? <form className="dashboard-form grid gap-3" onSubmit={saveScheduling}>
         <p className="break-all text-sm text-raft-muted">{target}</p>
@@ -171,7 +233,7 @@ export function ConnectionSetup({connection, onUpdate}: {connection: ManagedConn
         <p className="text-sm text-raft-muted">Use a workspace key with schedules:read and schedules:write permissions.</p>
         <button className={primaryButton + " justify-self-start"} disabled={!!busy}>Save SendMQ key</button>
       </form> : <p className="notice">Set the public HTTPS trigger origin on this deployment to connect SendMQ.</p>}
-    </Card>
+    </Card>}
     <div aria-live="polite">{(busy || message) && <p className={failed ? "notice notice-error" : "notice"}>{busy || message}</p>}</div>
   </div>;
 }

@@ -12,6 +12,12 @@ async function fileContents(value: FormDataEntryValue | null, limit: number) {
   return value.text();
 }
 
+function familyOf(provider: string) {
+  if (provider === "mongo" || provider === "sqlite") return provider;
+  if (provider === "mysql" || provider === "mariadb") return "mysql";
+  return "postgres";
+}
+
 export function ConnectionTools({connection, connections}: {connection: ManagedConnectionSummary; connections: ManagedConnectionSummary[]}) {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
@@ -19,8 +25,10 @@ export function ConnectionTools({connection, connections}: {connection: ManagedC
   const [backups, setBackups] = useState<string[]>([]);
   const [backup, setBackup] = useState("");
   const [target, setTarget] = useState("");
+  const [iacFormat, setIacFormat] = useState("terraform");
+  const [iacOutput, setIacOutput] = useState<{filename: string; content: string}>();
   const url = databaseURL("/api/connections/operations", connection.id);
-  const targets = connections.filter(item => item.id !== connection.id && (item.provider === "mongo") === (connection.provider === "mongo"));
+  const targets = connections.filter(item => item.id !== connection.id && familyOf(item.provider) === familyOf(connection.provider));
 
   useEffect(() => {
     if (!connection.storage) return;
@@ -49,7 +57,9 @@ export function ConnectionTools({connection, connections}: {connection: ManagedC
     downloadLocalFile(await response.blob(), filename);
   }
 
-  const extension = connection.provider === "mongo" ? ".archive" : ".dump";
+  const extension = connection.provider === "mongo" ? ".archive" :
+    connection.provider === "sqlite" ? ".db" :
+    (connection.provider === "mysql" || connection.provider === "mariadb") ? ".sql" : ".dump";
 
   function recover(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -104,6 +114,28 @@ export function ConnectionTools({connection, connections}: {connection: ManagedC
         </label>
         <button className={secondaryButton + " justify-self-start"} disabled={!!busy}>Save a local copy</button>
       </form>
+    </Card>
+    <Card className="space-y-3">
+      <h2 className="text-lg font-semibold">Export IaC policy</h2>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="grid gap-1">
+          <label htmlFor="iac-format">Format</label>
+          <Picker id="iac-format" value={iacFormat} onChange={setIacFormat} placeholder="Select format" disabled={!!busy}
+            options={[{value: "terraform", label: "Terraform"}, {value: "k8s", label: "Kubernetes CRD"}, {value: "github-actions", label: "GitHub Actions"}]}/>
+        </div>
+        <button type="button" className={secondaryButton} disabled={!!busy} onClick={() => void action("Rendering IaC policy…", async () => {
+          const result = await dashboardRequest<{filename: string; content: string}>("/api/tools", {
+            action: "iac", database: connection.id, format: iacFormat,
+          });
+          setIacOutput(result);
+          return `Rendered ${result.filename}.`;
+        })}>Generate template</button>
+        {iacOutput && <button type="button" className={primaryButton} disabled={!!busy}
+          onClick={() => downloadLocalFile(new Blob([iacOutput.content], {type: "text/plain"}), iacOutput.filename)}>
+          Download {iacOutput.filename}
+        </button>}
+      </div>
+      {iacOutput && <pre className="notice overflow-x-auto text-xs">{iacOutput.content}</pre>}
     </Card>
     {connection.storage && <Card className="space-y-3">
       <h2 className="text-lg font-semibold">Restore and verify archives</h2>

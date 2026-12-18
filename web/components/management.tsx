@@ -20,6 +20,7 @@ type History = {
   pageCount: number;
 };
 type BackupAlert = {id: string; kind: "failed" | "stalled"; since: string};
+type AuditItem = {id: number; timestamp: string; actor: string; action: string; resource: string; detail: string};
 type Plan = {candidates: string[]; unverified: string[]; verifiedCount: number};
 const sizeNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
 function size(bytes: number) {
@@ -57,6 +58,7 @@ export function Management({database, view, historyVersion}: {
   const [page, setPage] = useState(1);
   const [historyRefresh, setHistoryRefresh] = useState(0);
   const [historyError, setHistoryError] = useState("");
+  const [audit, setAudit] = useState<AuditItem[]>();
   const [policy, setPolicy] = useState<Policy>();
   const [days, setDays] = useState(30);
   const [keep, setKeep] = useState(2);
@@ -131,6 +133,15 @@ export function Management({database, view, historyVersion}: {
       clearTimeout(timer);
     };
   }, [overview, url]);
+
+  useEffect(() => {
+    if (!overview) return;
+    let current = true;
+    dashboardRequest<{items: AuditItem[]}>("/api/manage?view=audit&limit=15")
+      .then(data => {if (current) setAudit(data.items);})
+      .catch(() => {if (current) setAudit([]);});
+    return () => {current = false;};
+  }, [overview, historyVersion, historyRefresh]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -267,6 +278,27 @@ export function Management({database, view, historyVersion}: {
             </ul>}
         </Card>
       </div>
+      <Card className="space-y-3">
+        <div className="panel-header p-0">
+          <h2 className="text-lg font-semibold">Recent audit activity</h2>
+          <button className={secondaryButton} onClick={() => setHistoryRefresh(v => v + 1)}>
+            <RefreshCw size={15} aria-hidden="true"/>Refresh
+          </button>
+        </div>
+        {!audit ? <p className="text-sm text-raft-muted">Loading audit log…</p> :
+          audit.length === 0 ? <p className="text-sm text-raft-muted">No recorded actions yet.</p> :
+          <div className="overflow-x-auto">
+            <table className="history-table">
+              <thead><tr><th scope="col">Action</th><th scope="col">Resource</th><th scope="col">Detail</th><th scope="col">Time</th></tr></thead>
+              <tbody>{audit.map(entry => <tr key={entry.id}>
+                <td><code>{entry.action}</code></td>
+                <td className="break-all text-sm">{entry.resource}</td>
+                <td className="text-sm text-raft-muted">{entry.detail || "—"}</td>
+                <td className="whitespace-nowrap text-sm text-raft-muted">{timestamp(entry.timestamp)}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>}
+      </Card>
     </div>;
   }
 

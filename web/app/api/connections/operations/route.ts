@@ -6,6 +6,7 @@ import {NextRequest} from "next/server";
 import {getManagedConnection} from "../../../../lib/managed-connections";
 import {checkOrigin, failure, json, readBody} from "../../../../lib/management-http";
 import {checkManagedBackup, downloadArchive, localExport, restoreDatabase, streamLocalArchive, verifyLocalManifest} from "../../../../lib/archive-operations";
+import {recordAudit} from "../../../../lib/audit";
 import {RequestError} from "../../../../lib/request-error";
 
 export const runtime = "nodejs";
@@ -28,9 +29,11 @@ async function postWorkspace(req: NextRequest) {
         return json({verified: true});
       case "restore":
         await restoreDatabase(connection, dir, body, signal);
+        recordAudit("archive.restore", connection.id, `target=${typeof body.target === "string" ? body.target : "unknown"}`);
         return json({restored: true});
       default: {
         const path = body.action === "export" ? await localExport(connection, dir, signal) : await downloadArchive(connection, dir, body, signal);
+        recordAudit(body.action === "export" ? "archive.export" : "archive.download", connection.id, String(body.action));
         const response = await streamLocalArchive(path, dir);
         dir = undefined;
         return response;

@@ -1,11 +1,11 @@
-import {execFile} from "node:child_process";
+import {execFile, spawn} from "node:child_process";
 import {createReadStream} from "node:fs";
 import {mkdir, open, readFile, rm, writeFile} from "node:fs/promises";
-import {join} from "node:path";
+import {basename, join} from "node:path";
 import {Readable} from "node:stream";
 import {promisify} from "node:util";
-import {getManagedConnection, type ManagedConnection} from "./managed-connections";
-import {connectionEnv, testConnection} from "./managed-tools";
+import {engineFamily, getManagedConnection, type ManagedConnection} from "./managed-connections";
+import {connectionEnv, runMysqlClient, testConnection} from "./managed-tools";
 import {backupEnv, dbraftBinary} from "./managed-worker";
 import {RequestError} from "./request-error";
 
@@ -14,7 +14,14 @@ const backupID = /^[A-Za-z0-9_-]{1,100}$/;
 const activeRestores = new Set<string>();
 
 function source(connection: ManagedConnection) {
-  return connection.provider === "supabase" || connection.provider === "mongo" ? connection.provider : "postgres";
+  return connection.provider === "neon" ? "postgres" : connection.provider;
+}
+
+function archiveExtension(connection: ManagedConnection) {
+  if (connection.provider === "mongo") return ".archive";
+  if (connection.provider === "sqlite") return ".db";
+  if (connection.provider === "mysql" || connection.provider === "mariadb") return ".sql";
+  return ".dump";
 }
 
 export async function runTool(file: string, args: string[], env: NodeJS.ProcessEnv, signal: AbortSignal, errorMessage: string) {
@@ -48,7 +55,7 @@ export async function verifyLocalManifest(connection: ManagedConnection, dir: st
 }
 
 export async function localExport(connection: ManagedConnection, dir: string, signal: AbortSignal) {
-  const file = join(dir, connection.provider === "mongo" ? "backup.archive" : "backup.dump");
+  const file = join(dir, "backup" + archiveExtension(connection));
   await runTool(dbraftBinary(), [source(connection), "-output", file], await connectionEnv(connection, dir), signal,
     "Database export failed. Check backup role permissions and database connectivity.");
   return file;
@@ -65,8 +72,9 @@ async function recoverArchive(connection: ManagedConnection, dir: string, body: 
   const selection = typeof id === "string" ? ["-id", id] : ["-manifest", await manifestFile(dir, manifest)];
   const identityPath = join(dir, "age-identity.txt");
   await writeFile(identityPath, identity, {mode: 0o600, flag: "wx"});
-  const path = join(dir, connection.provider === "mongo" ? "recovered.archive" : "recovered.dump");
-  const format = native ? ["-native", connection.provider === "mongo" ? "mongo" : "postgres"] : [];
+  const path = join(dir, "recovered" + archiveExtension(connection));
+  const family = engineFamily(connection.provider);
+  const format = native && (family === "mongo" || family === "postgres") ? ["-native", family] : [];
   await runTool(dbraftBinary(), ["restore-archive", ...selection, ...format, "-identity", identityPath, "-output", path],
     await backupEnv(connection, dir), signal, "The archive could not be verified and decrypted.");
   return path;
@@ -77,12 +85,36 @@ export async function downloadArchive(connection: ManagedConnection, dir: string
 }
 
 function databaseName(connection: ManagedConnection) {
-  return decodeURIComponent(new URL(connection.url).pathname.slice(1));
+  const pathname = decodeURIComponent(new URL(connection.url).pathname);
+  return connection.provider === "sqlite" ? basename(pathname) : pathname.slice(1);
 }
 
 function databaseAddress(connection: ManagedConnection) {
   const url = new URL(connection.url);
-  return JSON.stringify([url.hostname, url.port || (connection.provider === "mongo" ? "27017" : "5432"), databaseName(connection)]);
+  if (connection.provider === "sqlite") return JSON.stringify(["sqlite", decodeURIComponent(url.pathname)]);
+  const defaultPort = connection.provider === "mongo" ? "27017" : (connection.provider === "mysql" || connection.provider === "mariadb") ? "3306" : "5432";
+  return JSON.stringify([url.hostname, url.port || defaultPort, databaseName(connection)]);
+}
+
+async function pipeFileToMysql(provider: "mysql" | "mariadb", args: string[], filePath: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+  const order = provider === "mariadb" ? ["mariadb", "mysql"] : ["mysql", "mariadb"];
+  for (const bin of order) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(bin, args, {env, signal, stdio: ["pipe", "ignore", "ignore"]});
+        const stream = createReadStream(filePath);
+        stream.on("error", reject);
+        child.on("error", reject);
+        child.on("close", code => code === 0 ? resolve() : reject(Error("mysql restore failed")));
+        stream.pipe(child.stdin);
+      });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw new RequestError(422, "MySQL/MariaDB restore failed. The isolated destination may contain partially restored data.");
+    }
+  }
+  throw new RequestError(503, "A required MySQL/MariaDB client tool is missing on the server.");
 }
 
 const postgresEmpty = `SELECT CASE WHEN
@@ -96,7 +128,7 @@ const postgresEmpty = `SELECT CASE WHEN
 export async function restoreDatabase(connection: ManagedConnection, dir: string, body: Record<string, unknown>, signal: AbortSignal) {
   if (typeof body.target !== "string" || body.target === connection.id) throw new RequestError(400, "Select a separate restore database.");
   const target = getManagedConnection(body.target);
-  if (databaseAddress(target) === databaseAddress(connection) || (target.provider === "mongo") !== (connection.provider === "mongo")) {
+  if (databaseAddress(target) === databaseAddress(connection) || engineFamily(target.provider) !== engineFamily(connection.provider)) {
     throw new RequestError(400, "Select a different database using the same database engine.");
   }
   const targetName = databaseName(target);
@@ -108,7 +140,40 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
     const targetDir = join(dir, "target");
     await mkdir(targetDir, {mode: 0o700});
     const env = await connectionEnv(target, targetDir);
-    if (target.provider === "mongo") {
+    if (target.provider === "sqlite") {
+      const targetPath = env.DBRAFT_SQLITE_PATH!;
+      const checkEmpty = async () => {
+        const count = await runTool("sqlite3", ["-batch", "-bail", "-readonly", "-cmd", ".timeout 5000", targetPath,
+          "SELECT count(*) FROM sqlite_master WHERE type IN ('table','view','index','trigger') AND name NOT LIKE 'sqlite_%';"],
+          env, signal, "SQLite restore destination could not be inspected.");
+        if (count !== "0") throw new RequestError(409, "The restore database must be empty.");
+      };
+      await checkEmpty();
+      const path = await recoverArchive(connection, dir, body, signal, false);
+      await checkEmpty();
+      await runTool("sqlite3", ["-batch", "-bail", targetPath, `.restore ${path}`], env, signal, "SQLite restore failed.");
+      const check = await runTool("sqlite3", ["-batch", "-bail", "-readonly", targetPath, "PRAGMA integrity_check;"], env, signal, "SQLite restore integrity check failed.");
+      if (check !== "ok") throw new RequestError(422, "SQLite restore integrity check failed.");
+    } else if (target.provider === "mysql" || target.provider === "mariadb") {
+      const cnf = env.DBRAFT_MYSQL_CONFIG!;
+      const checkEmpty = async () => {
+        const sql = `SELECT (SELECT count(*) FROM information_schema.tables WHERE table_schema='${targetName}') + (SELECT count(*) FROM information_schema.routines WHERE routine_schema='${targetName}');`;
+        let stdout: string;
+        try {
+          stdout = (await runMysqlClient(target.provider as "mysql" | "mariadb",
+            [`--defaults-file=${cnf}`, "--batch", "--skip-column-names", `--execute=${sql}`, targetName],
+            {env, signal, maxBuffer: 32_768})).stdout.trim();
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new RequestError(503, "A required MySQL/MariaDB client tool is missing on the server.");
+          throw new RequestError(422, "MySQL/MariaDB restore destination could not be inspected.");
+        }
+        if (stdout !== "0") throw new RequestError(409, "The restore database must be empty.");
+      };
+      await checkEmpty();
+      const path = await recoverArchive(connection, dir, body, signal, false);
+      await checkEmpty();
+      await pipeFileToMysql(target.provider, [`--defaults-file=${cnf}`, targetName], path, env, signal);
+    } else if (target.provider === "mongo") {
       const configuration = join(targetDir, "mongo.yml");
       const {uri} = JSON.parse(await readFile(configuration, "utf8"));
       const probe = join(targetDir, "empty.js");
@@ -149,7 +214,9 @@ export async function streamLocalArchive(path: string, dir: string) {
     await file.close();
   }
   const filename = header.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) ? "database-with-metadata.zip" :
-    path.endsWith(".archive") ? "database.archive" : "database.dump";
+    path.endsWith(".archive") ? "database.archive" :
+    path.endsWith(".db") ? "database.db" :
+    path.endsWith(".sql") ? "database.sql" : "database.dump";
   const stream = createReadStream(path);
   stream.once("close", () => {void rm(dir, {recursive: true, force: true}).catch(() => {});});
   return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {headers: {"Content-Type": "application/octet-stream",
