@@ -137,7 +137,11 @@ EOF
 chown postgres:postgres "$PG_DATA/postgresql.auto.conf"
 su -s /bin/sh postgres -c "$PG_BIN/pg_ctl -D '$PG_DATA' -l '$WORK_DIR/pgrun/pg.log' start" >/dev/null
 
-export PGHOST=127.0.0.1 PGPORT="$PG_PORT" PGUSER=postgres PGPASSWORD="$PG_PASS"
+export PGHOST=127.0.0.1 PGPORT="$PG_PORT" PGUSER=postgres
+export PGPASSFILE="$WORK_DIR/pgpass"
+printf '127.0.0.1:%s:*:postgres:%s\n' "$PG_PORT" "$PG_PASS" > "$PGPASSFILE"
+chmod 600 "$PGPASSFILE"
+unset PGPASSWORD
 export PGSSLMODE=verify-full PGSSLROOTCERT="$WORK_DIR/ca.crt"
 psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE minio_src;" -c "CREATE DATABASE minio_dst;" >/dev/null
 psql -d minio_src -v ON_ERROR_STOP=1 -f "$ROOT_DIR/tests/live/postgres-fixture.sql" >/dev/null
