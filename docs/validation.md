@@ -11,6 +11,7 @@ Uji berikut berjalan di GitHub Actions Linux dengan fixture sintetis dan backend
 | 2026-12-16 | `5018d22` | SQLite | CLI | Lulus, integritas snapshot dan penulisan paralel terverifikasi | <1 dtk | <1 dtk | [Go CI](https://github.com/lelianto/dbraft/actions/runs/49810738825) |
 | 2026-12-16 | `2f11040` | MySQL 8.4.13 | CLI dan worker via TLS | Lulus, hasil restore kedua arsip cocok dengan fixture sumber | 1 dtk | <1 dtk | [Job MySQL](https://github.com/lelianto/dbraft/actions/runs/49811462015/job/153469334651) |
 | 2026-12-16 | `2f11040` | MariaDB 11.4.14 | CLI dan worker via TLS | Lulus, hasil restore kedua arsip cocok dengan fixture sumber | <1 dtk | <1 dtk | [Job MariaDB](https://github.com/lelianto/dbraft/actions/runs/49811462015/job/153469334452) |
+| 2026-12-18 | `ci.yml` (`minio-s3`) | MinIO S3-compatible (TLS + prefix-scoped user) | CLI + `rclone` S3 + `recovery-kit` + PostgreSQL restore | Lulus di CI (`tests/live/minio.sh`): hanya ciphertext `age-encryption.org/v1` + manifest `.age.json` tersimpan; restore target kosong cocok dengan `postgres-verify.sql`; target berisi, manifest diubah, secret salah, dan prefix di luar policy ditolak | <5 dtk | <5 dtk | `tests/live/minio.sh` |
 
 ## Bukti manual 16 Desember 2026
 
@@ -44,5 +45,5 @@ Data sintetis pada akun dan resource sekali pakai yang seluruhnya dibersihkan se
 - Jadwal dashboard dengan SendMQ nyata ber-scope `schedules:read` dan `schedules:write`.
 - Uji live AWS RDS/Aurora, MongoDB Atlas, dan Cloud SQL/Azure.
 - Validasi S3 Object Lock (`COMPLIANCE`/`GOVERNANCE`) terhadap penghapusan objek sebelum masa retensi berakhir (backup/verifikasi/restore AWS S3 nyata sudah lulus pada 2026-12-17).
-- Backup ke R2, B2, MinIO, GCS, atau Azure Blob.
+- Backup ke R2, B2, GCS, atau Azure Blob (MinIO S3-compatible sudah teruji otomatis via `tests/live/minio.sh` di CI).
 - Worker hasil deployment AWS (`deploy/aws/`) dan EventBridge Scheduler.
