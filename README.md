@@ -170,6 +170,8 @@ bash tests/mongo-restore-drill.sh    # MongoDB encrypted backup, metadata invent
 bash tests/live/sqlite.sh            # SQLite snapshot integrity under concurrent writes
 bash tests/live/mysql.sh             # MySQL / MariaDB live TLS backup & restore
 bash tests/trigger-proxy.sh          # Caddy public/private delivery route isolation
+bash tests/install-checksum.sh       # Offline release install & SHA-256 verification smoke test
+bash tests/cron-wrapper.sh           # Self-hosted cron wrapper, 0600 guard, encrypted backup & flock overlap test
 
 # Dashboard build, typecheck, API, isolation, and Chromium browser suites
 cd web

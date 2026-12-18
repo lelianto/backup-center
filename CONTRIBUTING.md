@@ -12,7 +12,7 @@ go vet ./...
 go build ./cmd/dbraft
 ```
 
-Run `go test -race ./...` and `bash tests/restore-drill.sh` when changing export, upload, recovery, or worker behavior. The drill's prerequisites are listed in the [recovery guide](docs/recovery.md). Format new Go code with `gofmt`. Preserve cancellation, no-overwrite behavior, and compatibility with existing backups. Cover the failure path when changing backup or restore behavior.
+Run `go test -race ./...`, `bash tests/restore-drill.sh`, `bash tests/install-checksum.sh`, and `bash tests/cron-wrapper.sh` when changing export, upload, recovery, installation, cron, or worker behavior. The drill's prerequisites are listed in the [recovery guide](docs/recovery.md). Format new Go code with `gofmt`. Preserve cancellation, no-overwrite behavior, and compatibility with existing backups. Cover the failure path when changing backup or restore behavior.
 
 For dashboard changes, use Node 22.13 or later.
 
