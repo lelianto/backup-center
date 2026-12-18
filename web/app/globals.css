@@ -133,6 +133,54 @@ b, strong { font-weight: 600; }
 .connection-destination-needed { color: var(--raft-warning); }
 .managed-connection-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
 .overview-layout { display: grid; gap: var(--dashboard-gap); }
+.health-summary { display: grid; gap: 16px; padding: 18px 21px; }
+.health-summary-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.health-summary-title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
+.health-badge, .health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--raft-subtle);
+  color: var(--raft-muted);
+}
+.health-pill { padding: 2px 8px; }
+.health-badge[data-health="healthy"], .health-pill[data-health="healthy"] { background: var(--raft-tint); color: var(--raft-accent); }
+.health-badge[data-health="degraded"], .health-pill[data-health="degraded"] { background: var(--raft-warning-bg); color: var(--raft-warning); }
+.health-badge[data-health="failed"], .health-pill[data-health="failed"] { background: var(--raft-danger-bg); color: var(--raft-danger); }
+.health-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--raft-line);
+}
+.health-check { display: grid; gap: 3px; min-width: 0; }
+.health-check dt { color: var(--raft-muted); font-size: .75rem; font-weight: 600; }
+.health-check dd { font-size: .8125rem; font-weight: 600; overflow-wrap: anywhere; }
+.health-reasons { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--raft-line); list-style: none; }
+.health-reasons li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  border-radius: 8px;
+  padding: 9px 12px;
+  background: var(--raft-subtle);
+  font-size: .8125rem;
+}
+.health-reasons li[data-severity="failed"] { background: var(--raft-danger-bg); color: var(--raft-danger); }
+.health-reasons li[data-severity="degraded"] { background: var(--raft-warning-bg); color: var(--raft-warning); }
+.health-remediation-link { color: inherit; font-weight: 600; text-decoration: underline; white-space: nowrap; }
+.health-fleet { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 12px; border-top: 1px solid var(--raft-line); font-size: .8125rem; }
+.health-fleet ul { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; }
+.health-fleet li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--raft-line); border-radius: 8px; }
+.health-fleet li[data-current="true"] { border-color: var(--raft-accent); }
 .overview-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: hidden; }
 .metric { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 20px 24px; }
 .metric + .metric { border-left: 1px solid var(--raft-line); }
@@ -273,17 +321,25 @@ b, strong { font-weight: 600; }
   .topbar-current { display: none; }
   .database-picker { width: 100%; gap: 8px; }
   .database-picker label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .control-button, .control-field { min-height: 44px; }
+  .icon-button { width: 44px; height: 44px; }
   .picker-compact { min-width: 0; width: 45px; justify-content: center; padding-inline: 7px; }
   .picker-compact .picker-value { display: none; }
+  .picker-item { display: flex; min-height: 44px; align-items: center; }
   .database-picker .picker { width: 100%; }
   .dashboard-main { padding-block: 26px 44px; }
+  .health-summary { padding: 15px; }
   .metric { padding: 15px; }
+  .modal-content { padding: 18px; }
+  .modal-close { top: 8px; right: 8px; }
 }
 
 @media (max-width: 480px) {
   .connection-directory :is(th, td) { padding-inline: 5px; }
   .connection-directory-destination svg { display: none; }
   .connection-directory .control-button { padding-inline: 6px; font-size: .75rem; }
+  .dashboard-form label { width: 100%; }
+  .dashboard-form .control-field { width: 100%; }
   .overview-metrics { grid-template-columns: 1fr 1fr; }
   .metric:last-child { grid-column: 1 / -1; border-top: 1px solid var(--raft-line); border-left: 0; }
   .history-time { display: none; }

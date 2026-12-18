@@ -1,11 +1,12 @@
 "use client";
 
 import {FormEvent, useEffect, useState} from "react";
-import {Activity, Bell, CheckCircle2, HardDrive, History as HistoryIcon, RefreshCw} from "lucide-react";
+import {Activity, AlertTriangle, Bell, CheckCircle2, HardDrive, History as HistoryIcon, RefreshCw, ShieldAlert, ShieldCheck, Wrench} from "lucide-react";
 import {toast} from "sonner";
 import {Card} from "./ui/card";
 import {Pagination} from "./ui/pagination";
 import {dangerButton, dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
+import type {ConnectionHealth, HealthStatus, HealthSummaryResponse} from "../lib/health-summary";
 import type {Policy} from "../lib/management-state";
 import type {StorageUsage} from "../lib/storage-usage";
 import {storageProviderName} from "../lib/storage-label";
@@ -35,6 +36,34 @@ function size(bytes: number) {
 
 const date = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
 const statusNames: Record<string, string> = {succeeded: "Succeeded", failed: "Failed", running: "Running"};
+const healthLabels: Record<HealthStatus, string> = {
+  healthy: "Healthy",
+  degraded: "Degraded",
+  failed: "Failed",
+  setup: "Setup needed",
+};
+
+function formatAge(seconds: number) {
+  if (seconds < 60) return "Just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+function storageHealthLabel(storage: ConnectionHealth["storage"]) {
+  if (!storage.configured || storage.status === "unconfigured") return "Not configured";
+  if (storage.status === "critical") return `Critical (${storage.usedPercent}% used)`;
+  if (storage.status === "warning") return `High (${storage.usedPercent}% used)`;
+  if (storage.status === "ok") return storage.usedPercent != null ? `OK (${storage.usedPercent}% used)` : "OK";
+  return "Quota unavailable";
+}
+
+function HealthIcon({status}: {status: HealthStatus}) {
+  if (status === "healthy") return <ShieldCheck size={18} aria-hidden="true"/>;
+  if (status === "failed") return <ShieldAlert size={18} aria-hidden="true"/>;
+  if (status === "degraded") return <AlertTriangle size={18} aria-hidden="true"/>;
+  return <Wrench size={18} aria-hidden="true"/>;
+}
 
 function timestamp(value: string) {
   const time = Date.parse(value);
@@ -58,6 +87,8 @@ export function Management({database, view, historyVersion}: {
   const [page, setPage] = useState(1);
   const [historyRefresh, setHistoryRefresh] = useState(0);
   const [historyError, setHistoryError] = useState("");
+  const [health, setHealth] = useState<HealthSummaryResponse>();
+  const [healthUnavailable, setHealthUnavailable] = useState(false);
   const [audit, setAudit] = useState<AuditItem[]>();
   const [policy, setPolicy] = useState<Policy>();
   const [days, setDays] = useState(30);
@@ -143,6 +174,30 @@ export function Management({database, view, historyVersion}: {
     return () => {current = false;};
   }, [overview, historyVersion, historyRefresh]);
 
+  useEffect(() => {
+    if (!overview) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refreshHealth() {
+      try {
+        const result = await dashboardRequest<HealthSummaryResponse>("/api/manage?view=health");
+        if (current) {
+          setHealth(result);
+          setHealthUnavailable(false);
+        }
+      } catch {
+        if (current) setHealthUnavailable(true);
+      } finally {
+        if (current) timer = setTimeout(refreshHealth, 30_000);
+      }
+    }
+    void refreshHealth();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [overview, database, historyVersion, historyRefresh]);
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy("Saving policy…");
@@ -204,7 +259,75 @@ export function Management({database, view, historyVersion}: {
     const resultRange = history?.total
       ? `${firstResult.toLocaleString()}–${(firstResult + history.items.length - 1).toLocaleString()} of ${history.total.toLocaleString()} ${history.total === 1 ? "execution" : "executions"}`
       : "0 executions";
+    const activeHealth = health?.connections.find(item => item.id === database);
     return <div className="overview-layout">
+      <section className="panel health-summary" aria-label="Backup health summary">
+        <div className="health-summary-header">
+          <div className="health-summary-title">
+            {activeHealth ? <span className="health-badge" data-health={activeHealth.status}>
+              <HealthIcon status={activeHealth.status}/>
+              {healthLabels[activeHealth.status]}
+            </span> : <span className="health-badge" data-health="setup">
+              <Wrench size={16} aria-hidden="true"/>
+              {healthUnavailable ? "Unavailable" : "Checking…"}
+            </span>}
+            <div>
+              <h2>Backup health summary</h2>
+              <p className="metric-detail">
+                {activeHealth
+                  ? (activeHealth.status === "healthy"
+                    ? "Fresh backups, verified recovery, worker reachability, and storage checks passed."
+                    : `${activeHealth.reasons.length} ${activeHealth.reasons.length === 1 ? "check requires" : "checks require"} attention.`)
+                  : healthUnavailable
+                    ? "Health summary is temporarily unavailable."
+                    : "Evaluating backup freshness, recovery verification, storage, and worker status…"}
+              </p>
+            </div>
+          </div>
+          <button className={secondaryButton} onClick={() => setHistoryRefresh(v => v + 1)}>
+            <RefreshCw size={15} aria-hidden="true"/>Refresh health
+          </button>
+        </div>
+        {activeHealth && <>
+          <dl className="health-checks">
+            <div className="health-check">
+              <dt>Worker</dt>
+              <dd>{activeHealth.workerAvailable ? "Online" : activeHealth.status === "setup" ? "Needs setup" : "Unavailable"}</dd>
+            </div>
+            <div className="health-check">
+              <dt>Last successful backup</dt>
+              <dd>{activeHealth.lastSuccessfulBackup
+                ? `${formatAge(activeHealth.lastSuccessfulBackup.ageSeconds)} · ${timestamp(activeHealth.lastSuccessfulBackup.timestamp)}`
+                : "No successful backup yet"}</dd>
+            </div>
+            <div className="health-check">
+              <dt>Last verified recovery</dt>
+              <dd>{activeHealth.lastVerifiedRecovery
+                ? `${activeHealth.lastVerifiedRecovery.action === "archive.restore" ? "Restore" : "Manifest"} · ${timestamp(activeHealth.lastVerifiedRecovery.timestamp)}`
+                : "Not verified yet"}</dd>
+            </div>
+            <div className="health-check">
+              <dt>Storage &amp; alerts</dt>
+              <dd>{storageHealthLabel(activeHealth.storage)} · {activeHealth.openAlerts === 0 ? "0 open alerts" : `${activeHealth.openAlerts} open ${activeHealth.openAlerts === 1 ? "alert" : "alerts"}`}</dd>
+            </div>
+          </dl>
+          {activeHealth.reasons.length > 0 && <ul className="health-reasons" aria-label="Health findings">
+            {activeHealth.reasons.map(reason => <li key={reason.code} data-severity={reason.severity}>
+              <span>{reason.message}</span>
+              <a className="health-remediation-link" href={reason.remediationHref}>{reason.remediationLabel}</a>
+            </li>)}
+          </ul>}
+        </>}
+        {health && health.connections.length > 1 && <div className="health-fleet" aria-label="Workspace connection health">
+          <span className="metric-detail">Workspace connections:</span>
+          <ul>
+            {health.connections.map(item => <li key={item.id} data-current={item.id === database ? "true" : undefined}>
+              <span>{item.name}</span>
+              <span className="health-pill" data-health={item.status}>{healthLabels[item.status]}</span>
+            </li>)}
+          </ul>
+        </div>}
+      </section>
       <section className="overview-metrics panel" aria-label="Backup summary">
         <div className="metric">
           <div className="metric-label"><HistoryIcon size={17} aria-hidden="true"/>Backup executions</div>
