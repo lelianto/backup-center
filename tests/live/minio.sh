@@ -162,19 +162,22 @@ openssl rand -hex 32 > "$DBRAFT_MANIFEST_KEY_FILE"
 chmod 600 "$DBRAFT_MANIFEST_KEY_FILE"
 
 export RCLONE_CONFIG="$WORK_DIR/rclone.conf"
-export RCLONE_CA_CERT="$WORK_DIR/ca.crt"
+export SSL_CERT_FILE="$WORK_DIR/ca.crt"
 cat > "$RCLONE_CONFIG" <<EOF
 [miniobackup]
 type = s3
 provider = Minio
+env_auth = false
 access_key_id = ${APP_ACCESS_KEY}
 secret_access_key = ${APP_SECRET_KEY}
 endpoint = https://127.0.0.1:${MINIO_PORT}
 region = us-east-1
 force_path_style = true
+no_check_bucket = true
 EOF
 chmod 600 "$RCLONE_CONFIG"
 export DBRAFT_REMOTE="miniobackup:dbraft-minio-test/backups"
+rclone lsf "$DBRAFT_REMOTE" >/dev/null
 
 # 6. Check config, run encrypted backup, inspect MinIO object directly, generate Recovery Kit, restore & verify.
 "$DBRAFT_BIN" check-config -source postgres >/dev/null
