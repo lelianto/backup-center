@@ -83,7 +83,12 @@ cat > "$WORK_DIR/policy.json" <<'EOF'
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Action": ["s3:GetBucketLocation"],
+      "Resource": ["arn:aws:s3:::dbraft-minio-test"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
       "Resource": ["arn:aws:s3:::dbraft-minio-test"],
       "Condition": {"StringLike": {"s3:prefix": ["backups/*", "backups"]}}
     },
