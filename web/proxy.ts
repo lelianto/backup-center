@@ -12,6 +12,8 @@ async function equal(a:string,b:string){
  return diff===0;
 }
 export async function proxy(req:NextRequest){
+ if(["GET","HEAD"].includes(req.method) && req.nextUrl.pathname==="/api/health")
+  return NextResponse.next({headers:{"Cache-Control":"no-store"}});
  if(dbraftEnv("PUBLIC_LANDING")==="1" && ["GET","HEAD"].includes(req.method) &&
     publicLandingPaths.has(req.nextUrl.pathname))return NextResponse.next();
  if(googleWorkspaces()){

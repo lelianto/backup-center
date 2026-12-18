@@ -16,6 +16,8 @@ const processState = globalThis as typeof globalThis & {
   dbraftManagedWorkers?: Map<string, Slot>;
   dbraftChangingWorkers?: Set<string>;
   dbraftScheduleMonitor?: NodeJS.Timeout;
+  dbraftShuttingDown?: boolean;
+  dbraftShutdownRegistered?: boolean;
 };
 const workers = processState.dbraftManagedWorkers ??= new Map<string, Slot>();
 const changing = processState.dbraftChangingWorkers ??= new Set<string>();
@@ -167,4 +169,35 @@ export async function changeManagedWorker<T>(connection: ManagedConnection, upda
   } finally {
     changing.delete(connection.id);
   }
+}
+
+export function isShuttingDown() {
+  return processState.dbraftShuttingDown === true;
+}
+
+export async function stopAllManagedWorkers() {
+  processState.dbraftShuttingDown = true;
+  if (processState.dbraftScheduleMonitor) {
+    clearInterval(processState.dbraftScheduleMonitor);
+    processState.dbraftScheduleMonitor = undefined;
+  }
+  const active = [...workers.values()];
+  workers.clear();
+  await Promise.allSettled(active.map(async slot => {
+    const running = await slot.running;
+    await running.stop();
+  }));
+}
+
+export function registerGracefulShutdown() {
+  if (processState.dbraftShutdownRegistered || process.env.NEXT_PHASE === "phase-production-build") return;
+  processState.dbraftShutdownRegistered = true;
+  const shutdown = (signal: NodeJS.Signals) => {
+    if (processState.dbraftShuttingDown) return;
+    void stopAllManagedWorkers().finally(() => {
+      process.exit(signal === "SIGTERM" || signal === "SIGINT" ? 0 : 1);
+    });
+  };
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
 }

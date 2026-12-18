@@ -1,0 +1,74 @@
+# Local Docker Compose quickstart for trying DBRaft safely on loopback with a synthetic PostgreSQL database.
+# Do NOT use this demo compose file for production workloads without TLS and proper secret management.
+# See docs/docker-quickstart.md for setup, first encrypted backup, verification, and cleanup instructions.
+
+services:
+  dbraft-init:
+    image: alpine:3.21
+    command:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        umask 077
+        mkdir -p /var/lib/dbraft/state /var/lib/dbraft/backups
+        if [ ! -f /var/lib/dbraft/managed.key ]; then
+          head -c 32 /dev/urandom > /var/lib/dbraft/managed.key
+          chmod 600 /var/lib/dbraft/managed.key
+        fi
+        if [ ! -f /var/lib/dbraft/rclone.conf ]; then
+          printf '[localdemo]\ntype = local\n' > /var/lib/dbraft/rclone.conf
+          chmod 600 /var/lib/dbraft/rclone.conf
+        fi
+        chown -R 1000:1000 /var/lib/dbraft
+    volumes:
+      - dbraft-data:/var/lib/dbraft
+    security_opt:
+      - no-new-privileges:true
+
+  demo-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: dbraft_demo
+      POSTGRES_PASSWORD: ${DBRAFT_DEMO_PG_PASSWORD:-demo_only_not_for_production_12345}
+      POSTGRES_DB: demo_source
+    volumes:
+      - ./deploy/docker/init-demo.sql:/docker-entrypoint-initdb.d/01-init-demo.sql:ro
+      - demo-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dbraft_demo -d demo_source"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+
+  dbraft:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      dbraft-init:
+        condition: service_completed_successfully
+      demo-postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      DBRAFT_DASHBOARD_ORIGIN: http://127.0.0.1:3000
+      DBRAFT_DASHBOARD_PASSWORD: ${DBRAFT_DASHBOARD_PASSWORD:?Set DBRAFT_DASHBOARD_PASSWORD (at least 32 ASCII characters)}
+      DBRAFT_MANAGEMENT_STATE_DIR: /var/lib/dbraft/state
+      DBRAFT_MANAGED_KEY_FILE: /var/lib/dbraft/managed.key
+      DBRAFT_RCLONE_CONFIG: /var/lib/dbraft/rclone.conf
+      DBRAFT_LOCAL_BINARY: /usr/local/bin/dbraft
+    volumes:
+      - dbraft-data:/var/lib/dbraft
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  dbraft-data:
+  demo-pg-data:

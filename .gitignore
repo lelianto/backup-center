@@ -6,6 +6,7 @@
 !tests/live/*.sql
 !internal/postgres/dependencies.sql
 !web/db/migrations/*.sql
+!deploy/docker/*.sql
 *.age
 .pgpass
 *.pgpass

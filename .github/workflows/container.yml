@@ -1,0 +1,79 @@
+name: Container Image
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Single-container build, smoke test, and Trivy scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build single-container image (linux/amd64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          tags: dbraft-smoke:ci
+          build-args: |
+            DBRAFT_VERSION=${{ github.sha }}
+      - name: Run container smoke test (compose, health, fail-closed, SIGTERM, restart)
+        env:
+          DBRAFT_CONTAINER_IMAGE: dbraft-smoke:ci
+          DBRAFT_SKIP_BUILD: '1'
+        run: bash tests/container-smoke.sh
+      - name: Scan built container image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: dbraft-smoke:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
+  publish-multiarch:
+    name: Multi-arch container publish (linux/amd64, linux/arm64)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push multi-arch image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/dbraft:${{ github.ref_name }}
+            ghcr.io/${{ github.repository_owner }}/dbraft:latest
+          build-args: |
+            DBRAFT_VERSION=${{ github.ref_name }}
+      - name: Record multi-arch image digest checksum
+        run: |
+          printf '%s  ghcr.io/%s/dbraft:%s\n' "${{ steps.build.outputs.digest }}" "${{ github.repository_owner }}" "${{ github.ref_name }}"
