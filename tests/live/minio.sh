@@ -63,7 +63,7 @@ docker run -d --rm --name "$MINIO_CONTAINER" \
   -e "MINIO_ROOT_USER=${MINIO_ROOT_USER}" \
   -e "MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}" \
   -v "${WORK_DIR}/tls:/root/.minio/certs:ro" \
-  quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z \
+  "${DBRAFT_MINIO_IMAGE:-coollabsio/minio:RELEASE.2025-10-15T17-29-55Z}" \
   server /data --address :9000 >/dev/null
 
 for _ in $(seq 1 60); do
@@ -96,17 +96,21 @@ cat > "$WORK_DIR/policy.json" <<'EOF'
 }
 EOF
 
+mkdir -p "$WORK_DIR/mc-cfg/certs/CAs"
+cp "$WORK_DIR/ca.crt" "$WORK_DIR/mc-cfg/certs/CAs/ca.crt"
+chmod -R 777 "$WORK_DIR/mc-cfg"
+
 docker run --rm --network host \
-  -v "${WORK_DIR}/ca.crt:/root/.mc/certs/CAs/ca.crt:ro" \
+  -v "${WORK_DIR}/mc-cfg:/tmp/mc-cfg" \
   -v "${WORK_DIR}/policy.json:/tmp/policy.json:ro" \
   --entrypoint /bin/sh \
-  quay.io/minio/mc:RELEASE.2025-04-16T18-13-26Z -c "
+  "${DBRAFT_MINIO_MC_IMAGE:-bitnamilegacy/minio-client:2025.7.21-debian-12-r3}" -c "
     set -eu
-    mc alias set localminio 'https://127.0.0.1:${MINIO_PORT}' '${MINIO_ROOT_USER}' '${MINIO_ROOT_PASSWORD}' >/dev/null
-    mc mb --ignore-existing localminio/dbraft-minio-test >/dev/null
-    mc admin policy create localminio dbraft-prefix-only /tmp/policy.json >/dev/null
-    mc admin user add localminio '${APP_ACCESS_KEY}' '${APP_SECRET_KEY}' >/dev/null
-    mc admin policy attach localminio dbraft-prefix-only --user '${APP_ACCESS_KEY}' >/dev/null
+    mc --config-dir /tmp/mc-cfg alias set localminio 'https://127.0.0.1:${MINIO_PORT}' '${MINIO_ROOT_USER}' '${MINIO_ROOT_PASSWORD}' >/dev/null
+    mc --config-dir /tmp/mc-cfg mb --ignore-existing localminio/dbraft-minio-test >/dev/null
+    mc --config-dir /tmp/mc-cfg admin policy create localminio dbraft-prefix-only /tmp/policy.json >/dev/null
+    mc --config-dir /tmp/mc-cfg admin user add localminio '${APP_ACCESS_KEY}' '${APP_SECRET_KEY}' >/dev/null
+    mc --config-dir /tmp/mc-cfg admin policy attach localminio dbraft-prefix-only --user '${APP_ACCESS_KEY}' >/dev/null
   "
 
 # 4. Start disposable TLS PostgreSQL instance with source + empty target databases.
