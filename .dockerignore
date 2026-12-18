@@ -1,0 +1,15 @@
+.git
+.github
+.commandcode
+backups
+*.dump
+*.age
+*.age.json
+*.key
+*.pem
+.env
+.env.*
+rclone.conf
+web/node_modules
+web/.next
+web/tests
