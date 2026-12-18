@@ -123,7 +123,8 @@ PG_PORT="${DBRAFT_MINIO_PG_PORT:-15439}"
 PG_PASS="$(openssl rand -hex 16)"
 printf '%s\n' "$PG_PASS" > "$WORK_DIR/pgpw"
 chmod 644 "$WORK_DIR/pgpw"
-chown -R postgres:postgres "$PG_DATA" "$WORK_DIR/pgcerts"
+mkdir -p "$WORK_DIR/pgrun"
+chown -R postgres:postgres "$PG_DATA" "$WORK_DIR/pgcerts" "$WORK_DIR/pgrun"
 su -s /bin/sh postgres -c "$PG_BIN/initdb -D '$PG_DATA' -U postgres --auth=scram-sha-256 --pwfile='$WORK_DIR/pgpw'" >/dev/null
 cat > "$PG_DATA/postgresql.auto.conf" <<EOF
 listen_addresses = '127.0.0.1'
@@ -131,10 +132,10 @@ port = ${PG_PORT}
 ssl = on
 ssl_cert_file = '${WORK_DIR}/pgcerts/server.crt'
 ssl_key_file = '${WORK_DIR}/pgcerts/server.key'
-unix_socket_directories = '${WORK_DIR}'
+unix_socket_directories = '${WORK_DIR}/pgrun'
 EOF
 chown postgres:postgres "$PG_DATA/postgresql.auto.conf"
-su -s /bin/sh postgres -c "$PG_BIN/pg_ctl -D '$PG_DATA' -l '$WORK_DIR/pg.log' start" >/dev/null
+su -s /bin/sh postgres -c "$PG_BIN/pg_ctl -D '$PG_DATA' -l '$WORK_DIR/pgrun/pg.log' start" >/dev/null
 
 export PGHOST=127.0.0.1 PGPORT="$PG_PORT" PGUSER=postgres PGPASSWORD="$PG_PASS"
 export PGSSLMODE=verify-full PGSSLROOTCERT="$WORK_DIR/ca.crt"
