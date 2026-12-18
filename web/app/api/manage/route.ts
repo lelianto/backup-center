@@ -6,6 +6,7 @@ import {databaseFor, databases, RequestError} from "../../../lib/databases";
 import {checkOrigin, failure, json, readBody, workerManagement} from "../../../lib/management-http";
 import {history, maxHistoryPage, policy, savePolicy} from "../../../lib/management-state";
 import {listAuditEventsAsync, recordAudit} from "../../../lib/audit";
+import {workspaceHealthSummary} from "../../../lib/health-summary";
 import {legacyStorageUsage, storageUsage} from "../../../lib/storage-usage";
 import {currentWorkspace} from "../../../lib/workspace-context";
 
@@ -31,6 +32,9 @@ async function getWorkspace(req: NextRequest) {
     if (view === "audit") {
       const limit = Number(query.get("limit") || "50");
       return json({items: await listAuditEventsAsync(limit)});
+    }
+    if (view === "health") {
+      return json(await workspaceHealthSummary(query.get("database"), req.signal));
     }
     const db = databaseFor(query.get("database"));
     switch (view) {

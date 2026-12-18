@@ -13,6 +13,16 @@ Uji berikut berjalan di GitHub Actions Linux dengan fixture sintetis dan backend
 | 2026-12-16 | `2f11040` | MariaDB 11.4.14 | CLI dan worker via TLS | Lulus, hasil restore kedua arsip cocok dengan fixture sumber | <1 dtk | <1 dtk | [Job MariaDB](https://github.com/lelianto/dbraft/actions/runs/49811462015/job/153469334452) |
 | 2026-12-18 | `ci.yml` (`minio-s3`) | MinIO S3-compatible (TLS + prefix-scoped user) | CLI + `rclone` S3 + `recovery-kit` + PostgreSQL restore | Lulus di CI (`tests/live/minio.sh`): hanya ciphertext `age-encryption.org/v1` + manifest `.age.json` tersimpan; restore target kosong cocok dengan `postgres-verify.sql`; target berisi, manifest diubah, secret salah, dan prefix di luar policy ditolak | <5 dtk | <5 dtk | `tests/live/minio.sh` |
 
+## Validasi UX mobile & ringkasan kesehatan dashboard (UX-08)
+
+Viewport mobile yang didukung dan divalidasi otomatis lewat Playwright Chromium (`DBRAFT_BROWSER_TEST=1 npm test` di `web.yml`):
+
+| Viewport | Profil perangkat | Alur tervalidasi | Hasil |
+| --- | --- | --- | --- |
+| `360×800` | Android layar kecil | Onboarding, form & error koneksi tanpa bocor rahasia, simpan koneksi, Overview + Backup health summary, modal Run backup (`Escape` + batas layar), verifikasi Recovery + Download Recovery Kit, edit Schedules, konfirmasi `DELETE` Retention, navigasi keyboard (`Skip to content`) | Lulus (`web/tests/mobile-ux.test.mjs`): 0 overflow horizontal (`scrollWidth <= innerWidth`), seluruh target sentuh utama/navigasi/modal `>= 44px` |
+| `390×844` | iPhone 14 | Seluruh alur di atas | Lulus (`web/tests/mobile-ux.test.mjs`): 0 overflow horizontal, target sentuh `>= 44px` |
+| `768×1024` / Desktop | Tablet & desktop | Grid provider maks 4 kolom per baris, sidebar collapse, tabel & pagination | Lulus (`web/tests/management.test.mjs`, `web/tests/health-summary.test.mjs`) |
+
 ## Bukti manual 16 Desember 2026
 
 Data sintetis. Remote Google Drive memakai OAuth client dengan scope `drive.file`.
