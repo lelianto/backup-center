@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -111,7 +112,9 @@ func runMigrationRoute(mode string, args []string) error {
 
 func readMigrationPolicy(path string) (portability.MaskingPolicy, error) {
 	var policy portability.MaskingPolicy
-	file, err := os.Open(path)
+	clean := filepath.Clean(path)
+	// #nosec G703 -- CLI operator explicitly passes the local masking policy file path via -policy.
+	file, err := os.Open(clean)
 	if err != nil {
 		return policy, err
 	}

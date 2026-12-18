@@ -1,0 +1,2 @@
+# Synthetic unit-test redaction fixture string ("PGPASSWORD=supersecret token=...") in internal/fleet/fleet_test.go; not a real secret.
+756ef13ab52f1fa4457eeb43d8196e61fd17fd2c:internal/fleet/fleet_test.go:generic-api-key:74
