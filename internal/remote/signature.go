@@ -54,6 +54,16 @@ func AuthenticateManifest(m Manifest, key []byte) error {
 	return nil
 }
 
+// VerifyManifestSignature authenticates a manifest against the configured
+// DBRAFT_MANIFEST_KEY_FILE or DBRAFT_MANIFEST_KEYRING_FILE.
+func VerifyManifestSignature(m Manifest) error {
+	keys, err := loadManifestKeys()
+	if err != nil {
+		return err
+	}
+	return keys.authenticate(m)
+}
+
 func manifestKey() ([]byte, error) {
 	path := config.Env("MANIFEST_KEY_FILE")
 	if path == "" {

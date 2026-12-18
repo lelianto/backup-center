@@ -82,6 +82,9 @@ func run() error {
 	if mode == "verify" || mode == "restore-archive" {
 		return runRecovery(mode)
 	}
+	if mode == "recovery-kit" {
+		return runRecoveryKit(os.Args[2:])
+	}
 	if mode == "restore" {
 		return runRestore(os.Args[2:])
 	}

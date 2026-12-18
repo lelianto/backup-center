@@ -60,6 +60,37 @@ export function Recovery({database}: {database: string}) {
     setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
 
+  async function downloadKit() {
+    if (!id) return;
+    setBusy("Building offline Recovery Kit…");
+    setMessage("");
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {"x-backup-action": "manage", "content-type": "application/json"},
+        body: JSON.stringify({action: "recovery-kit", id}),
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        let detail = text.trim();
+        try { detail = JSON.parse(text).error || detail; } catch {}
+        throw Error(detail || "Recovery Kit could not be generated.");
+      }
+      const blob = await response.blob();
+      const link = document.createElement("a");
+      const href = URL.createObjectURL(blob);
+      link.href = href;
+      link.download = `dbraft-recovery-kit-${id}.zip`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+      toast.success("Offline Recovery Kit downloaded");
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   return <Card className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -92,7 +123,8 @@ export function Recovery({database}: {database: string}) {
       {manifest && <div className="notice flex flex-wrap items-center justify-between gap-3">
         <span><strong>Backup verified</strong> · Signed manifest ready</span>
         <div className="flex flex-wrap gap-2">
-          <button className={secondaryButton} onClick={download}><Download size={16} aria-hidden="true"/>Download manifest</button>
+          <button className={secondaryButton} onClick={download} disabled={!!busy}><Download size={16} aria-hidden="true"/>Download manifest</button>
+          <button className={primaryButton} onClick={downloadKit} disabled={!!busy}><Download size={16} aria-hidden="true"/>Download Recovery Kit</button>
           <a className={secondaryButton} href="#schedules">Open Schedules</a>
         </div>
       </div>}

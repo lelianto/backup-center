@@ -32,6 +32,7 @@ Usage: dbraft <command> [flags]
   check-config      Check the tools and settings for encrypted backups
   check-schedule    Validate a cron expression or backup interval
   verify            Verify a remote archive using its signed manifest
+  recovery-kit      Build a downloadable offline disaster recovery kit ZIP
   restore-archive   Recover a local database dump from an encrypted backup
   restore           Restore an encrypted PostgreSQL backup into an empty database
   migrate           Migrate PostgreSQL with masking and pre-commit reconciliation
