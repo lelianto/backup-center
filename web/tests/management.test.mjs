@@ -439,6 +439,10 @@ if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 've
         const panel = await bounds(heading);
         assert.equal(panel.x, overview.x, view + " start edge");
         assert.equal(panel.width, overview.width, view + " panel width");
+        if (view === "Connections") {
+          const cols = await page.locator(".provider-catalog").evaluate(el => getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length);
+          assert.equal(cols, 4, "Connections provider grid should cap at 4 columns on desktop");
+        }
       }
       await page.getByRole("link", {name: "Overview", exact: true}).click();
       await choose("database-choice", "beta · postgres");

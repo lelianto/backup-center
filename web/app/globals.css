@@ -112,7 +112,7 @@ b, strong { font-weight: 600; }
 .setup-guide-number { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--raft-subtle); color: var(--raft-muted); font-size: .75rem; }
 .setup-guide-steps [aria-current="step"] .setup-guide-number { background: var(--raft-tint); color: var(--raft-accent); font-weight: 600; }
 .setup-section { scroll-margin-top: 16px; }
-.provider-catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 12px; }
+.provider-catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(12rem, calc((100% - 40px) / 4))), 1fr)); gap: 12px; }
 .provider-card { display: grid; grid-template-rows: auto auto 1fr auto; justify-items: start; gap: 7px; }
 .provider-card[data-selected="true"] { border-color: var(--raft-accent); background: var(--raft-tint); }
 .provider-card h3 { font-size: .9375rem; font-weight: 600; }
