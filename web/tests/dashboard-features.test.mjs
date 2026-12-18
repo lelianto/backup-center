@@ -206,13 +206,17 @@ async function startRealPostgres(t) {
     await execFile("chown", ["postgres:postgres", base]);
   }
 
-  const runPg = (cmd) => isRoot
-    ? execFile("su", ["-s", "/bin/sh", "postgres", "-c", cmd])
-    : execFile("/bin/sh", ["-c", cmd]);
+  const pgExecOpts = isRoot
+    ? {
+        uid: Number((await execFile("id", ["-u", "postgres"])).stdout.trim()),
+        gid: Number((await execFile("id", ["-g", "postgres"])).stdout.trim()),
+      }
+    : {};
+  const runPg = (tool, args) => execFile(join(pgBin, tool), args, pgExecOpts);
 
   const pwFile = join(base, "pwfile");
   await writeFile(pwFile, "pgtestpass\n", {mode: 0o644});
-  await runPg(`${pgBin}/initdb -D ${pgData} -U postgres --auth=scram-sha-256 --pwfile=${pwFile}`);
+  await runPg("initdb", ["-D", pgData, "-U", "postgres", "--auth=scram-sha-256", `--pwfile=${pwFile}`]);
   await writeFile(join(pgData, "postgresql.auto.conf"), [
     `listen_addresses = '127.0.0.1'`,
     `port = ${port}`,
@@ -222,9 +226,9 @@ async function startRealPostgres(t) {
     `unix_socket_directories = '${base}'`,
   ].join("\n") + "\n");
   if (isRoot) await execFile("chown", ["postgres:postgres", join(pgData, "postgresql.auto.conf")]);
-  await runPg(`${pgBin}/pg_ctl -D ${pgData} -l ${join(base, "pg.log")} start`);
+  await runPg("pg_ctl", ["-D", pgData, "-l", join(base, "pg.log"), "start"]);
   t.after(async () => {
-    await runPg(`${pgBin}/pg_ctl -D ${pgData} -m immediate stop`).catch(() => {});
+    await runPg("pg_ctl", ["-D", pgData, "-m", "immediate", "stop"]).catch(() => {});
     await rm(base, {recursive: true, force: true});
   });
 
