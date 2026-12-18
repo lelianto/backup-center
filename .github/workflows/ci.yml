@@ -21,6 +21,8 @@ jobs:
       - run: bash tests/restore-drill.sh
       - run: bash tests/live/sqlite.sh
       - run: bash tests/trigger-proxy.sh
+      - run: bash tests/install-checksum.sh
+      - run: bash tests/cron-wrapper.sh
 
   mysql-family:
     name: ${{ matrix.engine }} encrypted backup and restore

@@ -116,6 +116,7 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	path := filepath.Join(w.dir, id+".json")
 	rw.Header().Set("Content-Type", "application/json")
 	if r.Method == http.MethodGet {
+		// #nosec G703 -- id is strictly validated by idPattern (^[A-Za-z0-9_-]{1,100}$) and joined under w.dir.
 		b, e := os.ReadFile(path)
 		if e != nil {
 			http.Error(rw, "record unavailable", 404)
@@ -147,6 +148,7 @@ func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			w.mu.Unlock()
 		}
 	}()
+	// #nosec G703 -- id is strictly validated by idPattern (^[A-Za-z0-9_-]{1,100}$) and joined under w.dir.
 	if b, e := os.ReadFile(path); e == nil {
 		var old Record
 		if json.Unmarshal(b, &old) != nil || old.ID != id || old.Status != "succeeded" {
@@ -243,6 +245,7 @@ func saveRecord(dir, path string, rec Record, create bool) error {
 	if create {
 		err = os.Link(tmp.Name(), path)
 	} else {
+		// #nosec G703 -- tmp is created inside dir and path is a validated record filename inside dir.
 		err = os.Rename(tmp.Name(), path)
 	}
 	if err != nil {
