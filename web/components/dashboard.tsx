@@ -15,6 +15,7 @@ import {Modal, Picker} from "./ui/controls";
 import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
 type DatabaseOption = {id: string; name: string; type: string; executionReady?: boolean; managementReady?: boolean; scheduleReady?: boolean};
+type AccountProfile = {email: string; name?: string; createdAt?: string; lastSeenAt?: string; signInCount?: number};
 
 const views = {
   overview: {label: "Overview", title: "Backup overview", description: "Review backup activity, storage usage, and worker alerts."},
@@ -117,6 +118,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
   const [theme, setTheme] = useState<Theme>("system");
   const [collapsed, setCollapsed] = useState(false);
   const [connections, setConnections] = useState<DatabaseOption[]>([]);
+  const [account, setAccount] = useState<AccountProfile>();
   const [database, setDatabase] = useState("");
   const [view, setView] = useState<View>("overview");
   const [status, setStatus] = useState("Loading databases…");
@@ -167,9 +169,10 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
 
   useEffect(() => {
     let current = true;
-    dashboardRequest<{connections: DatabaseOption[]}>("/api/manage?view=inventory").then(data => {
+    dashboardRequest<{connections: DatabaseOption[]; account?: AccountProfile}>("/api/manage?view=inventory").then(data => {
       if (!current) return;
       setConnections(data.connections);
+      setAccount(data.account);
       setDatabase(previous => data.connections.some(connection => connection.id === previous) ? previous :
         data.connections.length === 1 ? data.connections[0].id : "");
       setStatus("");
@@ -231,7 +234,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
       <main id="main-content" className="dashboard-main" tabIndex={-1}>
         <header className="page-heading">
           <div>
-            {personalWorkspace && <p>Personal workspace</p>}
+            {personalWorkspace && <p>{account?.email ? `Personal workspace · ${account.email}` : "Personal workspace"}</p>}
             <h1>{currentView.title}</h1>
             <p>{currentView.description}</p>
           </div>

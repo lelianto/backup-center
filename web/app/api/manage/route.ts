@@ -1,11 +1,13 @@
 import {workspaceRoute} from "../../../lib/google-workspace-auth";
+import {getWorkspaceAccount} from "../../../lib/account-store";
 import {dbraftEnv} from "../../../lib/env";
 import {NextRequest} from "next/server";
 import {databaseFor, databases, RequestError} from "../../../lib/databases";
 import {checkOrigin, failure, json, readBody, workerManagement} from "../../../lib/management-http";
 import {history, maxHistoryPage, policy, savePolicy} from "../../../lib/management-state";
-import {listAuditEvents, recordAudit} from "../../../lib/audit";
+import {listAuditEventsAsync, recordAudit} from "../../../lib/audit";
 import {legacyStorageUsage, storageUsage} from "../../../lib/storage-usage";
+import {currentWorkspace} from "../../../lib/workspace-context";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,11 +21,16 @@ async function getWorkspace(req: NextRequest) {
         executionReady: Boolean(db.workerToken && (!db.managed || db.managed.storage)),
         managementReady: Boolean(db.managementToken && (!db.managed || db.managed.storage)),
         scheduleReady: Boolean(db.sendmqKey && db.target && db.managementToken && (!db.managed || db.managed.storage))}));
-      return json({connections});
+      const workspaceId = currentWorkspace();
+      const account = workspaceId ? await getWorkspaceAccount(workspaceId) : undefined;
+      return json({
+        connections,
+        ...(account ? {account: {email: account.email, name: account.name, createdAt: account.createdAt, lastSeenAt: account.lastSeenAt, signInCount: account.signInCount}} : {}),
+      });
     }
     if (view === "audit") {
       const limit = Number(query.get("limit") || "50");
-      return json({items: listAuditEvents(limit)});
+      return json({items: await listAuditEventsAsync(limit)});
     }
     const db = databaseFor(query.get("database"));
     switch (view) {

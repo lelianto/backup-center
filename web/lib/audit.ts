@@ -1,8 +1,9 @@
 import {DatabaseSync} from "node:sqlite";
 import {mkdirSync} from "node:fs";
 import {join} from "node:path";
+import {accountsDatabaseEnabled, getCachedWorkspaceAccount, listRemoteAuditEvents, queueRemoteAuditEvent} from "./account-store";
 import {dbraftEnv} from "./env";
-import {googleWorkspaces} from "./workspace-context";
+import {currentWorkspace, googleWorkspaces} from "./workspace-context";
 
 export type AuditEvent = {
   id: number;
@@ -42,18 +43,27 @@ function openAuditStore() {
 }
 
 export function recordAudit(action: string, resource: string, detail = "") {
+  const workspaceId = currentWorkspace();
+  const cachedEmail = workspaceId ? getCachedWorkspaceAccount(workspaceId)?.email : undefined;
+  const actor = googleWorkspaces() ? sanitize(cachedEmail || "workspace-user", 120) : "admin";
+  const cleanAction = sanitize(action, 80);
+  const cleanResource = sanitize(resource, 120);
+  const cleanDetail = sanitize(detail, 240);
   try {
     const db = openAuditStore();
-    if (!db) return;
-    try {
-      const actor = googleWorkspaces() ? "workspace-user" : "admin";
-      db.prepare("INSERT INTO audit_events(timestamp,actor,action,resource,detail) VALUES(?,?,?,?,?)")
-        .run(new Date().toISOString(), actor, sanitize(action, 80), sanitize(resource, 120), sanitize(detail, 240));
-    } finally {
-      db.close();
+    if (db) {
+      try {
+        db.prepare("INSERT INTO audit_events(timestamp,actor,action,resource,detail) VALUES(?,?,?,?,?)")
+          .run(new Date().toISOString(), actor, cleanAction, cleanResource, cleanDetail);
+      } finally {
+        db.close();
+      }
     }
   } catch {
     // Audit logging must not leak errors or break completed mutations.
+  }
+  if (workspaceId && accountsDatabaseEnabled()) {
+    queueRemoteAuditEvent(workspaceId, {actor, action: cleanAction, resource: cleanResource, detail: cleanDetail});
   }
 }
 
@@ -67,4 +77,13 @@ export function listAuditEvents(limit = 50): AuditEvent[] {
   } finally {
     db.close();
   }
+}
+
+export async function listAuditEventsAsync(limit = 50): Promise<AuditEvent[]> {
+  const workspaceId = currentWorkspace();
+  if (workspaceId && accountsDatabaseEnabled()) {
+    const remote = await listRemoteAuditEvents(workspaceId, limit);
+    if (remote) return remote;
+  }
+  return listAuditEvents(limit);
 }
