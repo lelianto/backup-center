@@ -97,4 +97,16 @@ test("/api/health reports ok without auth, rejects misconfiguration fail-closed,
   const missingKeyJson = await missingKeyRes.json();
   assert.equal(missingKeyJson.ok, false);
   assert.equal(missingKeyJson.status, "misconfigured");
+
+  // Google Workspaces mode resolves base state directory outside a workspace context.
+  const googleWs = await startServer(t, {
+    DBRAFT_GOOGLE_WORKSPACES: "1",
+    DBRAFT_GOOGLE_LOGIN_CLIENT_ID: "synthetic-client.apps.googleusercontent.com",
+    DBRAFT_MANAGEMENT_STATE_DIR: state,
+    DBRAFT_MANAGED_KEY_FILE: keyFile,
+  });
+  const googleWsRes = await fetch(googleWs.origin + "/api/health");
+  assert.equal(googleWsRes.status, 200);
+  const googleWsBody = await googleWsRes.json();
+  assert.deepEqual(googleWsBody, {ok: true, status: "ok", mode: "google-workspaces", managedEnabled: true});
 });

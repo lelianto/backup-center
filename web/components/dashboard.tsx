@@ -269,6 +269,6 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
         }} onRun={() => setHistoryVersion(version => version + 1)}/>}
       </main>
     </div>
-    <Toaster position="bottom-right" theme={theme} closeButton toastOptions={{className: "dashboard-toast"}}/>
+    <Toaster position="top-right" theme={theme} closeButton toastOptions={{className: "dashboard-toast"}}/>
   </div>;
 }

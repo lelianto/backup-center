@@ -327,7 +327,7 @@ b, strong { font-weight: 600; }
   .picker-compact .picker-value { display: none; }
   .picker-item { display: flex; min-height: 44px; align-items: center; }
   .database-picker .picker { width: 100%; }
-  .dashboard-main { padding-block: 26px 44px; }
+  .dashboard-main { padding-block: 26px 120px; }
   .health-summary { padding: 15px; }
   .metric { padding: 15px; }
   .modal-content { padding: 18px; }
