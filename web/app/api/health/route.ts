@@ -24,9 +24,11 @@ function checkHealth() {
     }
   }
 
-  const stateDir = dbraftEnv("MANAGEMENT_STATE_DIR", "MANAGEMENT_STATE_DIR");
+  const stateDir = workspaces
+    ? (process.env.DBRAFT_MANAGEMENT_STATE_DIR ?? process.env.BACKUP_MANAGEMENT_STATE_DIR)
+    : dbraftEnv("MANAGEMENT_STATE_DIR", "MANAGEMENT_STATE_DIR");
   const keyFile = dbraftEnv("MANAGED_KEY_FILE");
-  if (stateDir || keyFile) {
+  if (workspaces || stateDir || keyFile) {
     if (!stateDir || !keyFile) {
       return {ok: false, status: "misconfigured", detail: "Both state directory and managed key file are required."};
     }
