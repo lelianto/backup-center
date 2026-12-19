@@ -8,7 +8,11 @@ import {dangerButton, dashboardRequest, databaseURL, field, primaryButton, secon
 
 export type ManagedConnectionSummary = {id: string; name: string; provider: string; host: string; database: string;
   storage?: {destination: string; recipient: string; google: boolean; s3: boolean};
-  manifestKey?: {active: string; keyCount: number}; scheduling: boolean};
+  manifestKey?: {active: string; keyCount: number; keyIds?: string[]}; scheduling: boolean};
+
+type KeyLifecycleEntry = {id: string; state: "active" | "retained"; backups: string[]; canRetire: boolean};
+type BackupKeyRef = {id: string; keyId: string | null; verified: boolean};
+type KeyLifecycleReport = {active: string; keys: KeyLifecycleEntry[]; backups: BackupKeyRef[]; inspected: boolean; unverifiedBackups: string[]};
 
 export function downloadLocalFile(file: Blob, name: string) {
   const href = URL.createObjectURL(file);
@@ -29,6 +33,8 @@ export function ConnectionSetup({connection, showSendMQ = true, onUpdate}: {conn
   const [showS3, setShowS3] = useState(false);
   const [showRotateAge, setShowRotateAge] = useState(false);
   const [newRecipient, setNewRecipient] = useState("");
+  const [showKeys, setShowKeys] = useState(false);
+  const [keyReport, setKeyReport] = useState<KeyLifecycleReport>();
   const [showDetach, setShowDetach] = useState(false);
   const [detachConfirm, setDetachConfirm] = useState("");
   const [recipient, setRecipient] = useState(connection.storage?.recipient || "");
@@ -135,12 +141,64 @@ export function ConnectionSetup({connection, showSendMQ = true, onUpdate}: {conn
           <button type="button" className={secondaryButton} disabled={!!busy} onClick={() => void action("Rotating manifest signing key…", async () => {
             const result = await dashboardRequest<{connection: ManagedConnectionSummary}>(storageURL, {action: "rotate-manifest-key"});
             onUpdate(result.connection);
+            if (showKeys) setKeyReport(await dashboardRequest<KeyLifecycleReport>(storageURL + "&view=keys"));
             setMessage(`Manifest signing key rotated to ${result.connection.manifestKey?.active}. Existing backups remain verifiable.`);
           })}>Rotate manifest key</button>
+          <button type="button" className={secondaryButton} disabled={!!busy} onClick={() => {
+            if (showKeys) {
+              setShowKeys(false);
+              return;
+            }
+            setShowKeys(true);
+            void action("Inspecting manifest signing keys…", async () => {
+              setKeyReport(await dashboardRequest<KeyLifecycleReport>(storageURL + "&view=keys"));
+            });
+          }}>{showKeys ? "Hide signing keys" : "Manage signing keys"}</button>
           <button type="button" className={secondaryButton} disabled={!!busy} onClick={() => {setShowDetach(v => !v); setDetachConfirm("");}}>
             {showDetach ? "Cancel disconnect" : "Disconnect storage"}
           </button>
         </div>
+        {showKeys && keyReport && <div className="space-y-3 rounded-lg border border-raft-line p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Manifest signing keyring</h3>
+            <button type="button" className={secondaryButton} disabled={!!busy} onClick={() => void action("Refreshing keyring status…", async () => {
+              setKeyReport(await dashboardRequest<KeyLifecycleReport>(storageURL + "&view=keys"));
+            })}>Refresh keys</button>
+          </div>
+          <ul className="space-y-2 text-sm">
+            {keyReport.keys.map(entry => <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-raft-line px-3 py-2">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <code>{entry.id}</code>
+                  <span className="health-pill" data-health={entry.state === "active" ? "healthy" : "setup"}>
+                    {entry.state === "active" ? "Active" : "Retained"}
+                  </span>
+                  <span className="text-xs text-raft-muted">
+                    {entry.backups.length === 0 ? "No backups reference this key" : `Used by ${entry.backups.length} backup${entry.backups.length === 1 ? "" : "s"}`}
+                  </span>
+                </div>
+                {entry.backups.length > 0 && <div className="flex flex-wrap gap-1.5 pt-1">
+                  {entry.backups.map(backupId => <button key={backupId} type="button" className={secondaryButton} disabled={!!busy}
+                    onClick={() => void action(`Verifying ${backupId}…`, async () => {
+                      const verified = await dashboardRequest<{verified: boolean; backupId: string; keyId: string}>(storageURL, {action: "verify-backup-key", backupId});
+                      setMessage(`Backup ${verified.backupId} verified with key ${verified.keyId}.`);
+                    })}>Verify {backupId}</button>)}
+                </div>}
+              </div>
+              {entry.state !== "active" && <button type="button" className={dangerButton} disabled={!!busy || !entry.canRetire}
+                title={entry.canRetire ? `Retire unused key ${entry.id}` : "Key is still required by retained backups"}
+                onClick={() => void action(`Retiring key ${entry.id}…`, async () => {
+                  const result = await dashboardRequest<{connection: ManagedConnectionSummary; retired: string}>(storageURL, {action: "retire-manifest-key", keyId: entry.id});
+                  onUpdate(result.connection);
+                  setKeyReport(await dashboardRequest<KeyLifecycleReport>(storageURL + "&view=keys"));
+                  setMessage(`Retired unused manifest key ${result.retired}.`);
+                })}>Retire key</button>}
+            </li>)}
+          </ul>
+          {keyReport.unverifiedBackups.length > 0 && <p className="notice notice-error">
+            {keyReport.unverifiedBackups.length} backup(s) could not be inspected. Key retirement is blocked until all backups verify.
+          </p>}
+        </div>}
         {showRotateAge && <form className="dashboard-form grid gap-2" onSubmit={event => {
           event.preventDefault();
           void action("Rotating age recipient…", async () => {
