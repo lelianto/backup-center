@@ -1,11 +1,11 @@
 import {workspaceRoute} from "../../../lib/google-workspace-auth";
 import {getWorkspaceAccount} from "../../../lib/account-store";
 import {dbraftEnv} from "../../../lib/env";
-import {NextRequest} from "next/server";
+import {NextRequest, NextResponse} from "next/server";
 import {databaseFor, databases, RequestError} from "../../../lib/databases";
 import {checkOrigin, failure, json, readBody, workerManagement} from "../../../lib/management-http";
 import {history, maxHistoryPage, policy, savePolicy} from "../../../lib/management-state";
-import {listAuditEventsAsync, recordAudit} from "../../../lib/audit";
+import {exportAuditCSV, queryAuditEventsAsync, recordAudit, type AuditOutcome} from "../../../lib/audit";
 import {workspaceHealthSummary} from "../../../lib/health-summary";
 import {legacyStorageUsage, storageUsage} from "../../../lib/storage-usage";
 import {currentWorkspace} from "../../../lib/workspace-context";
@@ -30,8 +30,45 @@ async function getWorkspace(req: NextRequest) {
       });
     }
     if (view === "audit") {
-      const limit = Number(query.get("limit") || "50");
-      return json({items: await listAuditEventsAsync(limit)});
+      const outcomeParam = query.get("outcome") || "";
+      const outcome: AuditOutcome | undefined = outcomeParam === "success" || outcomeParam === "denied" || outcomeParam === "error"
+        ? outcomeParam : undefined;
+      const format = query.get("format");
+      const limit = Number(query.get("limit") || (format ? "500" : "20"));
+      const page = Number(query.get("page") || "1");
+      const result = await queryAuditEventsAsync({
+        action: query.get("action") || undefined,
+        resource: query.get("resource") || undefined,
+        actor: query.get("actor") || undefined,
+        outcome,
+        from: query.get("from") || undefined,
+        to: query.get("to") || undefined,
+        page,
+        limit: format ? Math.min(500, Math.max(1, limit)) : limit,
+      });
+      if (format === "csv") {
+        return new NextResponse(exportAuditCSV(result.items), {
+          status: 200,
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="dbraft-audit.csv"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+      if (format === "json") {
+        return new NextResponse(JSON.stringify(result.items, null, 2), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Disposition": 'attachment; filename="dbraft-audit.json"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+      return json(result);
     }
     if (view === "health") {
       return json(await workspaceHealthSummary(query.get("database"), req.signal));
