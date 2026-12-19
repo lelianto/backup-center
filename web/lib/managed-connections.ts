@@ -193,14 +193,32 @@ export function rotateManifestKeyring(connection: ManagedConnection): ManifestKe
   return {active: nextID, keys: {...existing, [nextID]: randomBytes(32).toString("base64")}};
 }
 
+export function retireManifestKey(connection: ManagedConnection, keyId: string): ManifestKeyring {
+  if (typeof keyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(keyId)) {
+    throw new RequestError(400, "Invalid manifest key ID.");
+  }
+  const active = connection.manifestKeyring?.active ?? "k1";
+  const existing = connection.manifestKeyring?.keys ?? {k1: connection.manifestKey};
+  if (!(keyId in existing)) {
+    throw new RequestError(404, `Manifest key ${keyId} was not found in this keyring.`);
+  }
+  if (keyId === active) {
+    throw new RequestError(409, "Cannot retire the active manifest signing key. Rotate to a new key first.");
+  }
+  const nextKeys = {...existing};
+  delete nextKeys[keyId];
+  return {active, keys: nextKeys};
+}
+
 export function connectionSummary(connection: ManagedConnection) {
   const {id, name, provider} = connection;
   const url = new URL(connection.url);
   const storage = connection.storage && {destination: connection.storage.destination, recipient: connection.storage.recipient,
     google: !!connection.storage.google, s3: !!connection.storage.s3};
+  const keyIds = connection.manifestKeyring ? Object.keys(connection.manifestKeyring.keys) : ["k1"];
   const manifestKey = connection.manifestKeyring
-    ? {active: connection.manifestKeyring.active, keyCount: Object.keys(connection.manifestKeyring.keys).length}
-    : {active: "k1", keyCount: 1};
+    ? {active: connection.manifestKeyring.active, keyCount: keyIds.length, keyIds}
+    : {active: "k1", keyCount: 1, keyIds};
   const host = provider === "sqlite" ? "local" : url.hostname;
   const database = provider === "sqlite" ? basename(decodeURIComponent(url.pathname)) : decodeURIComponent(url.pathname.slice(1));
   return {id, name, provider, host, database, storage,
