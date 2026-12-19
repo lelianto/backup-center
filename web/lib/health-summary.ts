@@ -58,6 +58,8 @@ export type EvaluationInput = {
   storage: StorageUsage | null;
   auditEvents: AuditEvent[];
   maxAgeSeconds?: number;
+  quotaWarningPercent?: number;
+  quotaCriticalPercent?: number;
 };
 
 const defaultFreshnessSeconds = 48 * 3600;
@@ -116,22 +118,24 @@ export function evaluateConnectionHealth(input: EvaluationInput): ConnectionHeal
       remediationHref: "#connections",
     });
   } else if (used != null && total != null && total > 0) {
+    const warnThreshold = input.quotaWarningPercent ?? warningQuotaPercent;
+    const critThreshold = input.quotaCriticalPercent ?? criticalQuotaPercent;
     usedPercent = Math.min(100, Math.max(0, Math.round((used / total) * 100)));
-    if (usedPercent >= criticalQuotaPercent) {
+    if (usedPercent >= critThreshold) {
       storageStatus = "critical";
       reasons.push({
         code: "storage-critical",
         severity: "failed",
-        message: `Storage quota is critically full (${usedPercent}% used).`,
+        message: `Storage quota is critically full (${usedPercent}% used, threshold ${critThreshold}%).`,
         remediationLabel: "Review retention",
         remediationHref: "#retention",
       });
-    } else if (usedPercent >= warningQuotaPercent) {
+    } else if (usedPercent >= warnThreshold) {
       storageStatus = "warning";
       reasons.push({
         code: "storage-high",
         severity: "degraded",
-        message: `Storage quota usage is high (${usedPercent}% used).`,
+        message: `Storage quota usage is high (${usedPercent}% used, threshold ${warnThreshold}%).`,
         remediationLabel: "Review retention",
         remediationHref: "#retention",
       });
@@ -351,6 +355,8 @@ async function inspectDatabaseHealth(db: Database, auditEvents: AuditEvent[], si
       storage: storageUsage(null, storageConfigured, db.managed?.storage),
       auditEvents,
       maxAgeSeconds: db.managed?.alerts?.maxAgeSeconds,
+      quotaWarningPercent: db.managed?.alerts?.quotaWarningPercent,
+      quotaCriticalPercent: db.managed?.alerts?.quotaCriticalPercent,
     });
   }
 
@@ -381,6 +387,8 @@ async function inspectDatabaseHealth(db: Database, auditEvents: AuditEvent[], si
     storage: storageResult.status === "fulfilled" ? storageResult.value : storageUsage(null, storageConfigured, db.managed?.storage),
     auditEvents,
     maxAgeSeconds: db.managed?.alerts?.maxAgeSeconds,
+    quotaWarningPercent: db.managed?.alerts?.quotaWarningPercent,
+    quotaCriticalPercent: db.managed?.alerts?.quotaCriticalPercent,
   });
 }
 

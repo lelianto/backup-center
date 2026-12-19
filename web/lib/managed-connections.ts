@@ -25,7 +25,7 @@ export type ManagedConnection = ConnectionSettings & {
   storage?: ManagedStorage;
   sendmqKey?: string;
   nativeSchedule?: NativeSchedule;
-  alerts?: {webhook: string; bearer?: string; maxAgeSeconds?: number};
+  alerts?: {webhook: string; bearer?: string; maxAgeSeconds?: number; quotaWarningPercent?: number; quotaCriticalPercent?: number};
 };
 export type ManagedStorage = {destination: string; recipient: string; google?: {token: string; account: string};
   s3?: {region: string; endpoint?: string; key: string; secret: string; session?: string}};
