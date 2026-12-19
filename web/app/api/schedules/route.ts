@@ -1,5 +1,6 @@
 import {workspaceRoute} from "../../../lib/google-workspace-auth";
 import {NextRequest} from "next/server";
+import {recordAudit} from "../../../lib/audit";
 import {databaseFor} from "../../../lib/databases";
 import {checkOrigin, failure, json, readBody} from "../../../lib/management-http";
 import {scheduleRuns, schedules} from "../../../lib/schedules";
@@ -23,7 +24,10 @@ async function postWorkspace(req: NextRequest) {
   try {
     checkOrigin(req, "manage");
     const db = databaseFor(req.nextUrl.searchParams.get("database"));
-    return json(await mutateSchedule(db, await readBody(req)));
+    const body = await readBody(req);
+    const result = await mutateSchedule(db, body);
+    recordAudit(`schedule.${typeof body.action === "string" ? body.action : "update"}`, db.id, typeof body.id === "string" ? `id=${body.id}` : "");
+    return json(result);
   } catch (error) {
     return failure(error, "Schedule outcome unknown. Refresh before retrying.", 502);
   }

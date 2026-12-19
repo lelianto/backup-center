@@ -1,5 +1,6 @@
 import {workspaceRoute} from "../../../lib/google-workspace-auth";
 import {NextRequest, NextResponse} from "next/server";
+import {recordAudit} from "../../../lib/audit";
 import {databaseFor, RequestError} from "../../../lib/databases";
 import {checkOrigin, failure, workerExecution} from "../../../lib/management-http";
 
@@ -19,6 +20,9 @@ async function proxy(req: NextRequest) {
     }
     const db = databaseFor(req.nextUrl.searchParams.get("database"));
     const response = await workerExecution(db, req.method, id, timeout === null ? undefined : Number(timeout), req.signal);
+    if (req.method === "POST") {
+      recordAudit("backup.run", db.id, `id=${id} status=${response.status}`, response.ok ? "success" : "error");
+    }
     return new NextResponse(await response.text(), {
       status: response.status,
       headers: {"Content-Type": "text/plain", "Cache-Control": "no-store"},

@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lelianto/dbraft/internal/audit"
 )
 
 type Record struct {
@@ -70,6 +72,7 @@ func (w *Worker) Wait() {
 }
 func (w *Worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+w.token)) != 1 {
+		audit.Record("worker", "worker.auth_denied", r.URL.Path, audit.OutcomeDenied, "invalid worker bearer token")
 		http.Error(rw, "unauthorized", 401)
 		return
 	}
@@ -221,8 +224,10 @@ func (w *Worker) finish(ctx context.Context, rec Record, path string, run backup
 		}
 		rec.Status = "failed"
 		slog.Error("Backup execution failed", "event", "backup_failed", "execution", rec.ID)
+		audit.Record("worker", "worker.backup", rec.ID, audit.OutcomeError, "backup execution failed")
 	} else {
 		rec.Status = "succeeded"
+		audit.Record("worker", "worker.backup", rec.ID, audit.OutcomeSuccess, "backup execution succeeded")
 	}
 	rec.Finished = time.Now().UTC()
 	return rec, saveRecord(w.dir, path, rec, false)

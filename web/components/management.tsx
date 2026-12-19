@@ -21,7 +21,8 @@ type History = {
   pageCount: number;
 };
 type BackupAlert = {id: string; kind: "failed" | "stalled"; since: string};
-type AuditItem = {id: number; timestamp: string; actor: string; action: string; resource: string; detail: string};
+type AuditItem = {id: number; timestamp: string; actor: string; action: string; resource: string; outcome?: "success" | "denied" | "error"; detail: string};
+type AuditPage = {items: AuditItem[]; total: number; page: number; pageSize: number; pageCount: number};
 type Plan = {candidates: string[]; unverified: string[]; verifiedCount: number};
 const sizeNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
 function size(bytes: number) {
@@ -89,7 +90,10 @@ export function Management({database, view, historyVersion}: {
   const [historyError, setHistoryError] = useState("");
   const [health, setHealth] = useState<HealthSummaryResponse>();
   const [healthUnavailable, setHealthUnavailable] = useState(false);
-  const [audit, setAudit] = useState<AuditItem[]>();
+  const [audit, setAudit] = useState<AuditPage>();
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditAction, setAuditAction] = useState("");
+  const [auditOutcome, setAuditOutcome] = useState("");
   const [policy, setPolicy] = useState<Policy>();
   const [days, setDays] = useState(30);
   const [keep, setKeep] = useState(2);
@@ -168,11 +172,23 @@ export function Management({database, view, historyVersion}: {
   useEffect(() => {
     if (!overview) return;
     let current = true;
-    dashboardRequest<{items: AuditItem[]}>("/api/manage?view=audit&limit=15")
-      .then(data => {if (current) setAudit(data.items);})
-      .catch(() => {if (current) setAudit([]);});
+    const params = new URLSearchParams({view: "audit", limit: "15", page: String(auditPage)});
+    if (auditAction.trim()) params.set("action", auditAction.trim());
+    if (auditOutcome) params.set("outcome", auditOutcome);
+    dashboardRequest<AuditPage>("/api/manage?" + params.toString())
+      .then(data => {
+        if (!current) return;
+        setAudit({
+          items: Array.isArray(data.items) ? data.items : [],
+          total: typeof data.total === "number" ? data.total : (data.items?.length ?? 0),
+          page: typeof data.page === "number" ? data.page : 1,
+          pageSize: typeof data.pageSize === "number" ? data.pageSize : 15,
+          pageCount: typeof data.pageCount === "number" ? data.pageCount : 1,
+        });
+      })
+      .catch(() => {if (current) setAudit({items: [], total: 0, page: 1, pageSize: 15, pageCount: 1});});
     return () => {current = false;};
-  }, [overview, historyVersion, historyRefresh]);
+  }, [overview, historyVersion, historyRefresh, auditPage, auditAction, auditOutcome]);
 
   useEffect(() => {
     if (!overview) return;
@@ -404,23 +420,52 @@ export function Management({database, view, historyVersion}: {
       <Card className="space-y-3">
         <div className="panel-header p-0">
           <h2 className="text-lg font-semibold">Recent audit activity</h2>
-          <button className={secondaryButton} onClick={() => setHistoryRefresh(v => v + 1)}>
-            <RefreshCw size={15} aria-hidden="true"/>Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <a className={secondaryButton} href={`/api/manage?view=audit&format=json${auditAction.trim() ? `&action=${encodeURIComponent(auditAction.trim())}` : ""}${auditOutcome ? `&outcome=${encodeURIComponent(auditOutcome)}` : ""}`}>
+              Export JSON
+            </a>
+            <a className={secondaryButton} href={`/api/manage?view=audit&format=csv${auditAction.trim() ? `&action=${encodeURIComponent(auditAction.trim())}` : ""}${auditOutcome ? `&outcome=${encodeURIComponent(auditOutcome)}` : ""}`}>
+              Export CSV
+            </a>
+            <button className={secondaryButton} onClick={() => setHistoryRefresh(v => v + 1)}>
+              <RefreshCw size={15} aria-hidden="true"/>Refresh
+            </button>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="grid gap-1">Filter action
+            <input className={field} value={auditAction} placeholder="e.g. backup, recovery, auth"
+              onChange={event => { setAuditAction(event.target.value); setAuditPage(1); }}/>
+          </label>
+          <label className="grid gap-1">Outcome
+            <select className={field} value={auditOutcome} onChange={event => { setAuditOutcome(event.target.value); setAuditPage(1); }}>
+              <option value="">All outcomes</option>
+              <option value="success">Success</option>
+              <option value="denied">Denied</option>
+              <option value="error">Error</option>
+            </select>
+          </label>
         </div>
         {!audit ? <p className="text-sm text-raft-muted">Loading audit log…</p> :
-          audit.length === 0 ? <p className="text-sm text-raft-muted">No recorded actions yet.</p> :
-          <div className="overflow-x-auto">
-            <table className="history-table">
-              <thead><tr><th scope="col">Action</th><th scope="col">Resource</th><th scope="col">Detail</th><th scope="col">Time</th></tr></thead>
-              <tbody>{audit.map(entry => <tr key={entry.id}>
-                <td><code>{entry.action}</code></td>
-                <td className="break-all text-sm">{entry.resource}</td>
-                <td className="text-sm text-raft-muted">{entry.detail || "—"}</td>
-                <td className="whitespace-nowrap text-sm text-raft-muted">{timestamp(entry.timestamp)}</td>
-              </tr>)}</tbody>
-            </table>
-          </div>}
+          audit.items.length === 0 ? <p className="text-sm text-raft-muted">No recorded actions match the current filter.</p> :
+          <>
+            <div className="overflow-x-auto">
+              <table className="history-table">
+                <thead><tr><th scope="col">Action</th><th scope="col">Outcome</th><th scope="col">Resource</th><th scope="col">Detail</th><th scope="col">Time</th></tr></thead>
+                <tbody>{audit.items.map(entry => <tr key={entry.id}>
+                  <td><code>{entry.action}</code></td>
+                  <td><span className="health-pill" data-health={entry.outcome === "denied" || entry.outcome === "error" ? "failed" : "healthy"}>{entry.outcome ?? "success"}</span></td>
+                  <td className="break-all text-sm">{entry.resource}</td>
+                  <td className="text-sm text-raft-muted">{entry.detail || "—"}</td>
+                  <td className="whitespace-nowrap text-sm text-raft-muted">{timestamp(entry.timestamp)}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+            {audit.pageCount > 1 && <div className="history-footer">
+              <p role="status">Page {audit.page} of {audit.pageCount} ({audit.total} events)</p>
+              <Pagination page={audit.page} pageCount={audit.pageCount} pending={false} onChange={setAuditPage}/>
+            </div>}
+          </>}
       </Card>
     </div>;
   }
