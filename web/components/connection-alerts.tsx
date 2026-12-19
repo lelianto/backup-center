@@ -4,7 +4,14 @@ import {FormEvent, useEffect, useState} from "react";
 import {Card} from "./ui/card";
 import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
-type Settings = {enabled: boolean; configured: boolean; host?: string; maxAgeSeconds?: number};
+type Settings = {
+  enabled: boolean;
+  configured: boolean;
+  host?: string;
+  maxAgeSeconds?: number;
+  quotaWarningPercent?: number;
+  quotaCriticalPercent?: number;
+};
 
 export function ConnectionAlerts({database}: {database: string}) {
   const url = databaseURL("/api/connections/notifications", database);
@@ -44,15 +51,27 @@ export function ConnectionAlerts({database}: {database: string}) {
     const form = event.currentTarget;
     const data = new FormData(form);
     const age = data.get("maxAge");
-    void update({action: "save", webhook: data.get("webhook"), bearer: data.get("bearer"),
-      maxAgeSeconds: age ? Number(age) * 60 : undefined}, "Notification settings saved.").then(ok => {
+    const warn = data.get("quotaWarningPercent");
+    const crit = data.get("quotaCriticalPercent");
+    void update({
+      action: "save",
+      webhook: data.get("webhook"),
+      bearer: data.get("bearer"),
+      maxAgeSeconds: age ? Number(age) * 60 : undefined,
+      quotaWarningPercent: warn ? Number(warn) : undefined,
+      quotaCriticalPercent: crit ? Number(crit) : undefined,
+    }, "Notification settings saved.").then(ok => {
       if (ok) form.reset();
     });
   }
 
   return <Card className="space-y-3">
     <h2 className="text-lg font-semibold">External backup alerts</h2>
-    {settings?.configured && <p>Webhook connected to {settings.host}{settings.maxAgeSeconds ? ` · Backup age limit ${settings.maxAgeSeconds / 60} minutes` : ""}</p>}
+    {settings?.configured && <p>
+      Webhook connected to {settings.host}
+      {settings.maxAgeSeconds ? ` · Backup age limit ${settings.maxAgeSeconds / 60} minutes` : ""}
+      {` · Quota alerts ${settings.quotaWarningPercent ?? 80}% / ${settings.quotaCriticalPercent ?? 95}%`}
+    </p>}
     {settings?.enabled ? <form className="dashboard-form grid gap-3" onSubmit={save}>
       <label className="grid gap-1">Webhook URL
         <input className={field} name="webhook" type="password" autoComplete="off" required disabled={busy}/>
@@ -63,6 +82,14 @@ export function ConnectionAlerts({database}: {database: string}) {
       <label className="grid gap-1">Maximum scheduled backup age in minutes (optional)
         <input className={field} name="maxAge" type="number" min={1} max={525600} defaultValue={settings.maxAgeSeconds ? settings.maxAgeSeconds / 60 : ""} disabled={busy}/>
       </label>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1">Storage quota warning % (optional)
+          <input className={field} name="quotaWarningPercent" type="number" min={1} max={99} placeholder="80" defaultValue={settings.quotaWarningPercent ?? ""} disabled={busy}/>
+        </label>
+        <label className="grid gap-1">Storage quota critical % (optional)
+          <input className={field} name="quotaCriticalPercent" type="number" min={2} max={100} placeholder="95" defaultValue={settings.quotaCriticalPercent ?? ""} disabled={busy}/>
+        </label>
+      </div>
       <div className="flex flex-wrap gap-2">
         <button className={primaryButton} disabled={busy}>Save webhook</button>
         {settings.configured && <>
