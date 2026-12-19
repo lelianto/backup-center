@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useState} from "react";
-import {Download, RefreshCw, ShieldCheck} from "lucide-react";
+import {Download, Link2, RefreshCw, ShieldCheck} from "lucide-react";
 import {toast} from "sonner";
 import {Picker} from "./ui/controls";
 import {Card} from "./ui/card";
@@ -14,6 +14,7 @@ export function Recovery({database}: {database: string}) {
   const [items, setItems] = useState<string[]>();
   const [id, setID] = useState("");
   const [manifest, setManifest] = useState<object>();
+  const [directLink, setDirectLink] = useState<{url: string; artifact: "manifest" | "encrypted-archive"; expiresAt: string; maxDownloads: number}>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
 
@@ -21,6 +22,7 @@ export function Recovery({database}: {database: string}) {
     setBusy("Loading backup inventory…");
     setMessage("");
     setManifest(undefined);
+    setDirectLink(undefined);
     try {
       const data = await dashboardRequest<{items: string[]}>(url);
       setItems(data.items);
@@ -39,6 +41,7 @@ export function Recovery({database}: {database: string}) {
     setBusy("Verifying signed manifest and encrypted bytes…");
     setMessage("");
     setManifest(undefined);
+    setDirectLink(undefined);
     try {
       const data = await dashboardRequest<{manifest: object}>(url, {action: "verify", id});
       setManifest(data.manifest);
@@ -91,6 +94,25 @@ export function Recovery({database}: {database: string}) {
     }
   }
 
+  async function createDirectLink(artifact: "manifest" | "encrypted-archive") {
+    if (!id) return;
+    setBusy(artifact === "manifest" ? "Issuing encrypted manifest link…" : "Issuing encrypted archive link…");
+    setMessage("");
+    setDirectLink(undefined);
+    try {
+      const result = await dashboardRequest<{url: string; artifact: "manifest" | "encrypted-archive"; expiresAt: string; maxDownloads: number}>(
+        databaseURL("/api/recovery/links", database),
+        {id, artifact, ttlSeconds: 300, maxDownloads: 1},
+      );
+      setDirectLink(result);
+      toast.success("Time-limited download link ready (5 min, single use)");
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   return <Card className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -108,6 +130,7 @@ export function Recovery({database}: {database: string}) {
         <Picker id="recovery-backup" value={id} onChange={value => {
           setID(value);
           setManifest(undefined);
+          setDirectLink(undefined);
           setMessage("");
         }} options={items.map(item => ({value: item, label: item}))} placeholder="Select a backup" disabled={!!busy}/>
       </div>
@@ -120,13 +143,24 @@ export function Recovery({database}: {database: string}) {
     </DashboardEmptyState>)}
     <div aria-live="polite">
       {(busy || message) && <p className={message ? "notice notice-error" : "notice"}>{busy || message}</p>}
-      {manifest && <div className="notice flex flex-wrap items-center justify-between gap-3">
-        <span><strong>Backup verified</strong> · Signed manifest ready</span>
-        <div className="flex flex-wrap gap-2">
-          <button className={secondaryButton} onClick={download} disabled={!!busy}><Download size={16} aria-hidden="true"/>Download manifest</button>
-          <button className={primaryButton} onClick={downloadKit} disabled={!!busy}><Download size={16} aria-hidden="true"/>Download Recovery Kit</button>
-          <a className={secondaryButton} href="#schedules">Open Schedules</a>
+      {manifest && <div className="notice space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span><strong>Backup verified</strong> · Signed manifest ready (encrypted downloads only; decrypted archives require an active session and age identity)</span>
+          <div className="flex flex-wrap gap-2">
+            <button className={secondaryButton} onClick={download} disabled={!!busy}><Download size={16} aria-hidden="true"/>Download manifest</button>
+            <button className={primaryButton} onClick={downloadKit} disabled={!!busy}><Download size={16} aria-hidden="true"/>Download Recovery Kit</button>
+            <button className={secondaryButton} onClick={() => void createDirectLink("manifest")} disabled={!!busy}><Link2 size={16} aria-hidden="true"/>Timed manifest link</button>
+            <button className={secondaryButton} onClick={() => void createDirectLink("encrypted-archive")} disabled={!!busy}><Link2 size={16} aria-hidden="true"/>Timed encrypted .age link</button>
+            <a className={secondaryButton} href="#schedules">Open Schedules</a>
+          </div>
         </div>
+        {directLink && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-raft-line pt-2 text-xs">
+          <span>
+            <strong>{directLink.artifact === "manifest" ? "Encrypted manifest (.age.json)" : "Encrypted archive (.age ciphertext)"}</strong>
+            {" · "}Single-use link expires at {new Date(directLink.expiresAt).toLocaleTimeString()}
+          </span>
+          <a className={secondaryButton} href={directLink.url}>Download via timed link</a>
+        </div>}
       </div>}
     </div>
   </Card>;
